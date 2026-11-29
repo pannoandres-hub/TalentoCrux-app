@@ -1,0 +1,431 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ── Global Safety Net ──
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Primitive Helpers ──
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'pannoandresmario@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ── Validation Helpers ──
+
+    function isValidProfessionalShape(data) {
+      return data.keys().hasAll([
+        'id', 'name', 'profession', 'category', 'neighborhood', 'schedule',
+        'whatsapp', 'description', 'photo_url', 'numero_matricula', 'estado',
+        'verificado', 'rating_avg', 'review_count', 'clicks_contacto', 'created_at'
+      ])
+      && data.keys().hasOnly([
+        'id', 'name', 'profession', 'category', 'neighborhood', 'schedule',
+        'whatsapp', 'description', 'photo_url', 'numero_matricula', 'estado',
+        'verificado', 'rating_avg', 'review_count', 'clicks_contacto', 'created_at'
+      ])
+      && isValidId(data.id)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.profession is string && data.profession.size() >= 1 && data.profession.size() <= 120
+      && data.category is string && data.category in ['hogar', 'tecnologia', 'diseno', 'salud', 'cocina', 'jardineria']
+      && data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 80
+      && data.schedule is string && data.schedule.size() >= 1 && data.schedule.size() <= 160
+      && data.whatsapp is string && data.whatsapp.size() <= 25 && data.whatsapp.matches('^[0-9]{0,25}$')
+      && data.description is string && data.description.size() <= 1500
+      && data.photo_url is string && data.photo_url.size() <= 350000
+      && data.numero_matricula is string && data.numero_matricula.size() <= 80
+      && data.estado is string && data.estado in ['Pendiente', 'Aprobado', 'Rechazado', 'Pausado']
+      && data.verificado is bool
+      && data.rating_avg is number && data.rating_avg >= 0 && data.rating_avg <= 5
+      && data.review_count is number && data.review_count >= 0 && data.review_count <= 100000
+      && data.clicks_contacto is number && data.clicks_contacto >= 0 && data.clicks_contacto <= 10000000
+      && data.created_at is timestamp;
+    }
+
+    function isValidProfessionalCreate(profId, data) {
+      return isValidProfessionalShape(data)
+        && data.id == profId
+        && data.created_at == request.time
+        && (
+          isAdmin()
+          || (
+            data.estado == 'Pendiente'
+            && data.verificado == false
+            && data.rating_avg == 5
+            && data.review_count == 0
+            && data.clicks_contacto == 0
+          )
+        );
+    }
+
+    function isValidProfessionalDocsShape(data) {
+      return data.keys().hasAll(['dni_frente_path', 'dni_dorso_path', 'foto_matricula_path', 'created_at'])
+        && data.keys().hasOnly(['dni_frente_path', 'dni_dorso_path', 'foto_matricula_path', 'created_at'])
+        && data.dni_frente_path is string && data.dni_frente_path.size() <= 320000
+        && data.dni_dorso_path is string && data.dni_dorso_path.size() <= 320000
+        && data.foto_matricula_path is string && data.foto_matricula_path.size() <= 320000
+        && data.created_at is timestamp;
+    }
+
+    function isValidCourseShape(data) {
+      return data.keys().hasAll([
+        'id', 'nombre_curso', 'instructor', 'whatsapp', 'email', 'descripcion',
+        'duracion_horas', 'precio_ars', 'estado', 'clicks_contacto',
+        'rating_avg', 'review_count', 'created_at'
+      ])
+      && data.keys().hasOnly([
+        'id', 'nombre_curso', 'instructor', 'whatsapp', 'email', 'descripcion',
+        'duracion_horas', 'precio_ars', 'estado', 'clicks_contacto',
+        'rating_avg', 'review_count', 'created_at'
+      ])
+      && isValidId(data.id)
+      && data.nombre_curso is string && data.nombre_curso.size() >= 1 && data.nombre_curso.size() <= 160
+      && data.instructor is string && data.instructor.size() >= 1 && data.instructor.size() <= 120
+      && data.whatsapp is string && data.whatsapp.size() <= 25 && data.whatsapp.matches('^[0-9]{0,25}$')
+      && data.email is string && data.email.size() <= 160
+      && data.descripcion is string && data.descripcion.size() <= 2000
+      && data.duracion_horas is string && data.duracion_horas.size() <= 60
+      && data.precio_ars is number && data.precio_ars >= 0 && data.precio_ars <= 100000000
+      && data.estado is string && data.estado in ['Pendiente', 'Activo', 'Pausado', 'Rechazado']
+      && data.clicks_contacto is number && data.clicks_contacto >= 0 && data.clicks_contacto <= 10000000
+      && data.rating_avg is number && data.rating_avg >= 0 && data.rating_avg <= 5
+      && data.review_count is number && data.review_count >= 0 && data.review_count <= 100000
+      && data.created_at is timestamp;
+    }
+
+    function isValidCourseCreate(courseId, data) {
+      return isValidCourseShape(data)
+        && data.id == courseId
+        && data.created_at == request.time
+        && (
+          isAdmin()
+          || (
+            data.estado == 'Pendiente'
+            && data.rating_avg == 5
+            && data.review_count == 0
+            && data.clicks_contacto == 0
+          )
+        );
+    }
+
+    function isValidAdShape(data) {
+      return data.keys().hasAll([
+        'id', 'titulo', 'descripcion', 'link', 'link_video', 'imagen_path',
+        'plan_nombre', 'estado', 'clicks_contacto', 'created_at'
+      ])
+      && data.keys().hasOnly([
+        'id', 'titulo', 'descripcion', 'link', 'link_video', 'imagen_path',
+        'plan_nombre', 'estado', 'clicks_contacto', 'created_at'
+      ])
+      && isValidId(data.id)
+      && data.titulo is string && data.titulo.size() >= 1 && data.titulo.size() <= 140
+      && data.descripcion is string && data.descripcion.size() <= 800
+      && data.link is string && data.link.size() <= 500
+      && data.link_video is string && data.link_video.size() <= 500
+      && data.imagen_path is string && data.imagen_path.size() <= 350000
+      && data.plan_nombre is string && data.plan_nombre.size() <= 80
+      && data.estado is string && data.estado in ['Pendiente', 'Activo', 'Pausado', 'Rechazado']
+      && data.clicks_contacto is number && data.clicks_contacto >= 0 && data.clicks_contacto <= 10000000
+      && data.created_at is timestamp;
+    }
+
+    function isValidAdCreate(adId, data) {
+      return isValidAdShape(data)
+        && data.id == adId
+        && data.created_at == request.time
+        && (
+          isAdmin()
+          || (data.estado == 'Pendiente' && data.clicks_contacto == 0)
+        );
+    }
+
+    function isValidPlanShape(planId, data) {
+      return data.keys().hasAll(['id', 'nombre', 'precio_ars', 'descripcion', 'duracion_dias', 'activo'])
+        && data.keys().hasOnly(['id', 'nombre', 'precio_ars', 'descripcion', 'duracion_dias', 'activo'])
+        && isValidId(data.id)
+        && data.id == planId
+        && data.nombre is string && data.nombre.size() >= 1 && data.nombre.size() <= 80
+        && data.precio_ars is number && data.precio_ars >= 0 && data.precio_ars <= 100000000
+        && data.descripcion is string && data.descripcion.size() <= 500
+        && data.duracion_dias is number && data.duracion_dias >= 1 && data.duracion_dias <= 3650
+        && data.activo is bool;
+    }
+
+    function isValidContactLogShape(data) {
+      return data.keys().hasAll([
+        'id', 'target_type', 'professional_id', 'professional_name',
+        'professional_profession', 'professional_neighborhood', 'client_name',
+        'client_phone', 'client_email', 'rating_code', 'code_status',
+        'verified', 'created_at'
+      ])
+      && data.keys().hasOnly([
+        'id', 'target_type', 'professional_id', 'professional_name',
+        'professional_profession', 'professional_neighborhood', 'client_name',
+        'client_phone', 'client_email', 'rating_code', 'code_status',
+        'verified', 'created_at'
+      ])
+      && isValidId(data.id)
+      && data.target_type is string && data.target_type in ['professional', 'course']
+      && isValidId(data.professional_id)
+      && data.professional_name is string && data.professional_name.size() >= 1 && data.professional_name.size() <= 160
+      && data.professional_profession is string && data.professional_profession.size() <= 160
+      && data.professional_neighborhood is string && data.professional_neighborhood.size() <= 80
+      && data.client_name is string && data.client_name.size() >= 1 && data.client_name.size() <= 120
+      && data.client_phone is string && data.client_phone.size() >= 4 && data.client_phone.size() <= 30
+      && data.client_email is string && data.client_email.size() >= 3 && data.client_email.size() <= 160
+      && data.rating_code is string && data.rating_code.matches('^TC-[0-9]{4,8}$')
+      && data.code_status is string && data.code_status in ['activo', 'usado']
+      && data.verified is bool
+      && data.created_at is timestamp;
+    }
+
+    function isValidRatingCodeShape(codeId, data) {
+      return data.keys().hasAll([
+        'contact_log_id', 'target_type', 'target_id', 'target_name',
+        'target_profession', 'client_name', 'status', 'created_at'
+      ])
+      && data.keys().hasOnly([
+        'contact_log_id', 'target_type', 'target_id', 'target_name',
+        'target_profession', 'client_name', 'status', 'created_at'
+      ])
+      && codeId.matches('^TC-[0-9]{4,8}$')
+      && isValidId(data.contact_log_id)
+      && data.target_type is string && data.target_type in ['professional', 'course']
+      && isValidId(data.target_id)
+      && data.target_name is string && data.target_name.size() <= 160
+      && data.target_profession is string && data.target_profession.size() <= 160
+      && data.client_name is string && data.client_name.size() <= 120
+      && data.status is string && data.status in ['activo', 'usado']
+      && data.created_at is timestamp;
+    }
+
+    function isValidReviewShape(data) {
+      return data.keys().hasAll([
+        'id', 'target_type', 'professional_id', 'professional_name',
+        'contact_log_id', 'client_name', 'rating', 'comment', 'estado',
+        'rating_code', 'created_at'
+      ])
+      && data.keys().hasOnly([
+        'id', 'target_type', 'professional_id', 'professional_name',
+        'contact_log_id', 'client_name', 'rating', 'comment', 'estado',
+        'rating_code', 'created_at'
+      ])
+      && isValidId(data.id)
+      && data.target_type is string && data.target_type in ['professional', 'course']
+      && isValidId(data.professional_id)
+      && data.professional_name is string && data.professional_name.size() <= 160
+      && isValidId(data.contact_log_id)
+      && data.client_name is string && data.client_name.size() <= 120
+      && data.rating is number && data.rating >= 1 && data.rating <= 5
+      && data.comment is string && data.comment.size() <= 1200
+      && data.estado is string && data.estado in ['Pendiente', 'Aprobado', 'Rechazado', 'Oculto']
+      && data.rating_code is string && data.rating_code.matches('^TC-[0-9]{4,8}$')
+      && data.created_at is timestamp;
+    }
+
+    function isValidAdminShape(data) {
+      return data.keys().hasAll(['email', 'created_at'])
+        && data.keys().hasOnly(['email', 'created_at'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.created_at is timestamp;
+    }
+
+    // ── Collection Rules ──
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /professionals/{professionalId} {
+      allow get: if isValidId(professionalId) && (existing().estado == 'Aprobado' || isAdmin());
+      allow list: if existing().estado == 'Aprobado' || isBootstrappedAdmin();
+      allow create: if isValidId(professionalId) && isValidProfessionalCreate(professionalId, incoming());
+      allow update: if isValidId(professionalId) && isValidProfessionalShape(incoming()) && (
+        (
+          isAdmin()
+          && incoming().id == existing().id
+          && incoming().created_at == existing().created_at
+        )
+        || (
+          existing().estado == 'Aprobado'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['clicks_contacto'])
+          && incoming().clicks_contacto == existing().clicks_contacto + 1
+        )
+      );
+      allow delete: if isValidId(professionalId) && isAdmin();
+    }
+
+    match /professional_docs/{professionalId} {
+      allow get: if isValidId(professionalId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(professionalId)
+        && isValidProfessionalDocsShape(incoming())
+        && incoming().created_at == request.time
+        && existsAfter(/databases/$(database)/documents/professionals/$(professionalId));
+      allow update: if isValidId(professionalId)
+        && isAdmin()
+        && isValidProfessionalDocsShape(incoming())
+        && incoming().created_at == existing().created_at;
+      allow delete: if isValidId(professionalId) && isAdmin();
+    }
+
+    match /courses/{courseId} {
+      allow get: if isValidId(courseId) && (existing().estado == 'Activo' || isAdmin());
+      allow list: if existing().estado == 'Activo' || isBootstrappedAdmin();
+      allow create: if isValidId(courseId) && isValidCourseCreate(courseId, incoming());
+      allow update: if isValidId(courseId) && isValidCourseShape(incoming()) && (
+        (
+          isAdmin()
+          && incoming().id == existing().id
+          && incoming().created_at == existing().created_at
+        )
+        || (
+          existing().estado == 'Activo'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['clicks_contacto'])
+          && incoming().clicks_contacto == existing().clicks_contacto + 1
+        )
+      );
+      allow delete: if isValidId(courseId) && isAdmin();
+    }
+
+    match /ads/{adId} {
+      allow get: if isValidId(adId) && (existing().estado == 'Activo' || isAdmin());
+      allow list: if existing().estado == 'Activo' || isBootstrappedAdmin();
+      allow create: if isValidId(adId) && isValidAdCreate(adId, incoming());
+      allow update: if isValidId(adId) && isValidAdShape(incoming()) && (
+        (
+          isAdmin()
+          && incoming().id == existing().id
+          && incoming().created_at == existing().created_at
+        )
+        || (
+          existing().estado == 'Activo'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['clicks_contacto'])
+          && incoming().clicks_contacto == existing().clicks_contacto + 1
+        )
+      );
+      allow delete: if isValidId(adId) && isAdmin();
+    }
+
+    match /plans/{planId} {
+      allow get: if isValidId(planId) && (existing().activo == true || isAdmin());
+      allow list: if existing().activo == true || isBootstrappedAdmin();
+      allow create: if isValidId(planId) && isAdmin() && isValidPlanShape(planId, incoming());
+      allow update: if isValidId(planId) && isAdmin() && isValidPlanShape(planId, incoming());
+      allow delete: if isValidId(planId) && isAdmin();
+    }
+
+    match /contact_logs/{contactLogId} {
+      allow get: if isValidId(contactLogId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(contactLogId)
+        && isValidContactLogShape(incoming())
+        && incoming().id == contactLogId
+        && incoming().created_at == request.time
+        && incoming().code_status == 'activo'
+        && incoming().verified == false
+        && existsAfter(/databases/$(database)/documents/rating_codes/$(incoming().rating_code));
+      allow update: if isValidId(contactLogId)
+        && isValidContactLogShape(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && (
+          isAdmin()
+          || (
+            existing().verified == false
+            && incoming().verified == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['verified'])
+          )
+        );
+      allow delete: if isValidId(contactLogId) && isAdmin();
+    }
+
+    match /rating_codes/{codeId} {
+      allow get: if isValidId(codeId);
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(codeId)
+        && isValidRatingCodeShape(codeId, incoming())
+        && incoming().created_at == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().status == 'activo'
+            && existsAfter(/databases/$(database)/documents/contact_logs/$(incoming().contact_log_id))
+          )
+        );
+      allow update: if isValidId(codeId)
+        && isValidRatingCodeShape(codeId, incoming())
+        && incoming().created_at == existing().created_at
+        && (
+          isAdmin()
+          || (
+            existing().status == 'activo'
+            && incoming().status == 'usado'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+        );
+      allow delete: if isValidId(codeId) && isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (existing().estado == 'Aprobado' || isAdmin());
+      allow list: if existing().estado == 'Aprobado' || isBootstrappedAdmin();
+      allow create: if isValidId(reviewId)
+        && isValidReviewShape(incoming())
+        && incoming().id == reviewId
+        && incoming().created_at == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().estado == 'Aprobado'
+            && get(/databases/$(database)/documents/rating_codes/$(incoming().rating_code)).data.status == 'activo'
+            && get(/databases/$(database)/documents/rating_codes/$(incoming().rating_code)).data.target_id == incoming().professional_id
+            && get(/databases/$(database)/documents/rating_codes/$(incoming().rating_code)).data.target_type == incoming().target_type
+            && get(/databases/$(database)/documents/rating_codes/$(incoming().rating_code)).data.contact_log_id == incoming().contact_log_id
+            && getAfter(/databases/$(database)/documents/rating_codes/$(incoming().rating_code)).data.status == 'usado'
+          )
+        );
+      allow update: if isValidId(reviewId)
+        && isAdmin()
+        && isValidReviewShape(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at;
+      allow delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerifiedUser() && (request.auth.uid == adminId || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(adminId) && isBootstrappedAdmin() && isValidAdminShape(incoming()) && incoming().created_at == request.time;
+      allow update: if isValidId(adminId) && isBootstrappedAdmin() && isValidAdminShape(incoming()) && incoming().created_at == existing().created_at;
+      allow delete: if isValidId(adminId) && isBootstrappedAdmin();
+    }
+  }
+}

@@ -16,6 +16,8 @@ import { AdminPanel } from '@/components/AdminPanel';
 import {
   fetchProfessionals,
   fetchAds,
+  subscribeApprovedProfessionals,
+  subscribeActiveAds,
   incrementProfessionalClicks,
   incrementAdClicks,
   incrementCourseClicks,
@@ -102,8 +104,28 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (view === 'home') load();
-  }, [view, load]);
+    if (view !== 'home') return;
+    setLoading(true);
+    setError(null);
+    const unsubProfs = subscribeApprovedProfessionals(
+      (proData) => {
+        setProfessionals(proData);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || 'Error al cargar los profesionales');
+        setLoading(false);
+      }
+    );
+    const unsubAds = subscribeActiveAds(
+      (adData) => setAds(adData),
+      () => {}
+    );
+    return () => {
+      unsubProfs();
+      unsubAds();
+    };
+  }, [view]);
 
   const filtered = useMemo(() => {
     return professionals.filter((p) => {
@@ -355,7 +377,7 @@ export default function App() {
       )}
 
       {/* Modals */}
-      <RegisterModal open={registerOpen} onClose={() => setRegisterOpen(false)} onRegistered={load} />
+      <RegisterModal open={registerOpen} onClose={() => setRegisterOpen(false)} onRegistered={() => {}} />
       <CourseModal open={courseModalOpen} onClose={() => setCourseModalOpen(false)} />
       <AdvertiseModal open={advertiseOpen} onClose={() => setAdvertiseOpen(false)} />
       <ProfessionalProfile professional={profileProf} open={profileOpen} onClose={() => setProfileOpen(false)} onContact={handleProfessionalContact} />

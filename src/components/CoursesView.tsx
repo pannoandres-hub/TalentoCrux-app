@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { CourseCard } from '@/components/CourseCard';
-import { fetchCourses, fetchCourseReviews, type Review } from '@/lib/api';
+import { subscribeActiveCourses, fetchCourseReviews, type Review } from '@/lib/api';
 import type { Course } from '@/types';
 import { Loader2, AlertCircle, SearchX, ArrowLeft, Search, Star, X, GraduationCap, MessageCircle } from 'lucide-react';
 
@@ -21,18 +21,19 @@ export function CoursesView({ onBack, onContactCourse }: CoursesViewProps) {
   const [loadingReviews, setLoadingReviews] = useState(false);
 
   useEffect(() => {
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const data = await fetchCourses();
+    setLoading(true);
+    setError(null);
+    const unsub = subscribeActiveCourses(
+      (data) => {
         setCourses(data);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Error al cargar los cursos');
-      } finally {
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || 'Error al cargar los cursos');
         setLoading(false);
       }
-    })();
+    );
+    return () => unsub();
   }, []);
 
   const handleOpenReviews = async (course: Course) => {

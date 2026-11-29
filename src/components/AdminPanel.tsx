@@ -1,22 +1,24 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   LogOut, Loader2, AlertCircle, CheckCircle2, XCircle, Pause, Play,
-  Trash2, Edit3, Star, Eye, Image as ImageIcon, KeyRound, Mail, Lock,
+  Trash2, Edit3, Star, Eye, Image as ImageIcon,
   ChevronLeft, Users, Megaphone, MessageSquare, ShieldCheck,
   FileText, X, Save, Copy, Check, GraduationCap, ExternalLink, Link2,
-  PhoneCall, MessageCircle, Send, AtSign, Clock, Filter, Search, User, RotateCcw,
-  Plus
+  PhoneCall, MessageCircle, Clock, Filter, Search, User, RotateCcw,
+  Plus, Mail, Radio
 } from 'lucide-react';
 import {
-  adminSignIn, adminSignOut, adminChangePassword, adminResetPassword,
-  adminChangeEmail, adminSetNewPassword, adminGetAdminEmail,
-  adminListProfessionals, adminSetProfessionalEstado, adminUpdateProfessional, adminDeleteProfessional,
-  adminListCourses, adminSetCourseEstado, adminUpdateCourse, adminDeleteCourse,
-  adminListAds, adminSetAdEstado, adminUpdateAd, adminDeleteAd,
-  adminListReviews, adminSetReviewEstado, adminDeleteReview, adminListContactLogs, adminDeleteContactLog,
+  adminSignInWithGoogle, adminSignOut, subscribeAdminAuth,
+  subscribeAdminProfessionals, subscribeAdminCourses, subscribeAdminAds,
+  subscribeAdminContactLogs, subscribeAdminReviews,
+  adminGetProfessionalDocs,
+  adminSetProfessionalEstado, adminUpdateProfessional, adminDeleteProfessional,
+  adminSetCourseEstado, adminUpdateCourse, adminDeleteCourse,
+  adminSetAdEstado, adminUpdateAd, adminDeleteAd,
+  adminSetReviewEstado, adminDeleteReview, adminDeleteContactLog,
   adminRegenerateContactCode, adminReactivateContactCode, adminDeleteProfessionalMedia, adminDeleteAdMedia,
   adminCreateProfessional, adminCreateCourse, adminCreateAd,
-  getPrivateImageUrl, getAdminSession, getProfessionalReviewUrl,
+  getProfessionalReviewUrl, BOOTSTRAPPED_ADMIN_EMAIL,
   type AdminProfessional, type AdminAd, type AdminReview, type ContactLog,
   type ProfessionalMediaType,
 } from '@/lib/api';
@@ -27,41 +29,150 @@ import { FileUpload } from '@/components/FileUpload';
 type Tab = 'professionals' | 'contacts' | 'courses' | 'ads' | 'reviews';
 
 export function AdminPanel({ onExit }: { onExit: () => void }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
   const [authed, setAuthed] = useState(false);
   const [checking, setChecking] = useState(true);
   const [tab, setTab] = useState<Tab>('professionals');
-  const [currentAdminEmail, setCurrentAdminEmail] = useState(adminGetAdminEmail());
+  const [currentAdminEmail, setCurrentAdminEmail] = useState(BOOTSTRAPPED_ADMIN_EMAIL);
+
+  // Real-time cloud collections
+  const [professionals, setProfessionals] = useState<AdminProfessional[]>([]);
+  const [profsLoading, setProfsLoading] = useState(true);
+  const [profsError, setProfsError] = useState<string | null>(null);
+
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [coursesLoading, setCoursesLoading] = useState(true);
+  const [coursesError, setCoursesError] = useState<string | null>(null);
+
+  const [ads, setAds] = useState<AdminAd[]>([]);
+  const [adsLoading, setAdsLoading] = useState(true);
+  const [adsError, setAdsError] = useState<string | null>(null);
+
+  const [contacts, setContacts] = useState<ContactLog[]>([]);
+  const [contactsLoading, setContactsLoading] = useState(true);
+  const [contactsError, setContactsError] = useState<string | null>(null);
+
+  const [reviews, setReviews] = useState<AdminReview[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
 
   useEffect(() => {
-    getAdminSession().then((user) => {
-      setAuthed(!!user);
-      if (user && typeof user === 'object' && 'email' in user) {
-        setCurrentAdminEmail(String((user as { email: string }).email));
+    const unsub = subscribeAdminAuth((user, isAdmin) => {
+      if (user && isAdmin) {
+        setAuthed(true);
+        setCurrentAdminEmail(user.email || BOOTSTRAPPED_ADMIN_EMAIL);
+        setLoginError(null);
+      } else {
+        setAuthed(false);
       }
       setChecking(false);
     });
+    return () => unsub();
   }, []);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (!authed) return;
+
+    setProfsLoading(true);
+    setCoursesLoading(true);
+    setAdsLoading(true);
+    setContactsLoading(true);
+    setReviewsLoading(true);
+
+    const unsubProfs = subscribeAdminProfessionals(
+      (data) => {
+        setProfessionals(data);
+        setProfsError(null);
+        setProfsLoading(false);
+      },
+      (err) => {
+        setProfsError(err.message);
+        setProfsLoading(false);
+      }
+    );
+
+    const unsubCourses = subscribeAdminCourses(
+      (data) => {
+        setCourses(data);
+        setCoursesError(null);
+        setCoursesLoading(false);
+      },
+      (err) => {
+        setCoursesError(err.message);
+        setCoursesLoading(false);
+      }
+    );
+
+    const unsubAds = subscribeAdminAds(
+      (data) => {
+        setAds(data);
+        setAdsError(null);
+        setAdsLoading(false);
+      },
+      (err) => {
+        setAdsError(err.message);
+        setAdsLoading(false);
+      }
+    );
+
+    const unsubContacts = subscribeAdminContactLogs(
+      (data) => {
+        setContacts(data);
+        setContactsError(null);
+        setContactsLoading(false);
+      },
+      (err) => {
+        setContactsError(err.message);
+        setContactsLoading(false);
+      }
+    );
+
+    const unsubReviews = subscribeAdminReviews(
+      (data) => {
+        setReviews(data);
+        setReviewsError(null);
+        setReviewsLoading(false);
+      },
+      (err) => {
+        setReviewsError(err.message);
+        setReviewsLoading(false);
+      }
+    );
+
+    return () => {
+      unsubProfs();
+      unsubCourses();
+      unsubAds();
+      unsubContacts();
+      unsubReviews();
+    };
+  }, [authed]);
+
+  const pendingProfsCount = useMemo(
+    () => professionals.filter((p) => p.estado === 'Pendiente').length,
+    [professionals]
+  );
+  const pendingCoursesCount = useMemo(
+    () => courses.filter((c) => c.estado === 'Pendiente').length,
+    [courses]
+  );
+  const pendingAdsCount = useMemo(
+    () => ads.filter((a) => a.estado === 'Pendiente').length,
+    [ads]
+  );
+
+  const handleGoogleLogin = async () => {
     setLoginError(null);
     setLoggingIn(true);
     try {
-      await adminSignIn(email, password);
-      const user = await getAdminSession();
-      if (user) {
-        setAuthed(true);
-        setCurrentAdminEmail(adminGetAdminEmail());
-      } else {
-        setLoginError('Esta cuenta no tiene permisos de administrador.');
-        await adminSignOut();
-      }
+      const user = await adminSignInWithGoogle();
+      setCurrentAdminEmail(user.email || BOOTSTRAPPED_ADMIN_EMAIL);
+      setAuthed(true);
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Credenciales incorrectas');
+      setLoginError(
+        err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google'
+      );
     } finally {
       setLoggingIn(false);
     }
@@ -70,8 +181,6 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
   const handleLogout = async () => {
     await adminSignOut();
     setAuthed(false);
-    setEmail('');
-    setPassword('');
   };
 
   if (checking) {
@@ -85,13 +194,9 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
   if (!authed) {
     return (
       <LoginScreen
-        email={email}
-        password={password}
         loginError={loginError}
         loggingIn={loggingIn}
-        onEmail={setEmail}
-        onPassword={setPassword}
-        onSubmit={handleLogin}
+        onGoogleLogin={handleGoogleLogin}
         onExit={onExit}
       />
     );
@@ -101,19 +206,22 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
     <div className="min-h-screen bg-slate-100 flex flex-col">
       <header className="sticky top-0 z-30 bg-slate-900 text-white shadow-lg">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between h-16">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-blue-400" />
-            <div>
-              <h1 className="text-base font-bold">Panel de Administración</h1>
-              <p className="text-[10px] text-slate-400">{currentAdminEmail} · Ruta: /#/admin</p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ShieldCheck className="w-5 h-5 text-blue-400 flex-shrink-0" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold truncate">Panel de Administración</h1>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold border border-emerald-500/30">
+                  <Radio className="w-2.5 h-2.5 animate-pulse" />
+                  Cola en vivo
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-400 truncate">
+                {currentAdminEmail} · Sincronizado en la nube
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-2.5">
-            <EmailChanger
-              currentEmail={currentAdminEmail}
-              onEmailUpdated={(newMail) => setCurrentAdminEmail(newMail)}
-            />
-            <PasswordChanger />
             <button
               onClick={handleLogout}
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold transition-colors"
@@ -139,6 +247,7 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
             onClick={() => setTab('professionals')}
             icon={<Users className="w-4 h-4" />}
             label="Profesionales"
+            badge={pendingProfsCount}
           />
           <TabBtn
             active={tab === 'contacts'}
@@ -151,12 +260,14 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
             onClick={() => setTab('courses')}
             icon={<GraduationCap className="w-4 h-4" />}
             label="Cursos"
+            badge={pendingCoursesCount}
           />
           <TabBtn
             active={tab === 'ads'}
             onClick={() => setTab('ads')}
             icon={<Megaphone className="w-4 h-4" />}
             label="Anuncios"
+            badge={pendingAdsCount}
           />
           <TabBtn
             active={tab === 'reviews'}
@@ -168,527 +279,92 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
       </nav>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
-        {tab === 'professionals' && <ProfessionalsTab />}
-        {tab === 'contacts' && <ContactsTab />}
-        {tab === 'courses' && <CoursesTab />}
-        {tab === 'ads' && <AdsTab />}
-        {tab === 'reviews' && <ReviewsTab />}
+        {tab === 'professionals' && (
+          <ProfessionalsTab list={professionals} loading={profsLoading} error={profsError} />
+        )}
+        {tab === 'contacts' && (
+          <ContactsTab contacts={contacts} loading={contactsLoading} error={contactsError} />
+        )}
+        {tab === 'courses' && (
+          <CoursesTab courses={courses} loading={coursesLoading} error={coursesError} />
+        )}
+        {tab === 'ads' && (
+          <AdsTab list={ads} loading={adsLoading} error={adsError} />
+        )}
+        {tab === 'reviews' && (
+          <ReviewsTab list={reviews} loading={reviewsLoading} error={reviewsError} />
+        )}
       </main>
     </div>
   );
 }
 
-// ── Login Screen with "Olvidé mi contraseña" ──
+// ── Login Screen (Firebase Google Auth) ──
 
 function LoginScreen({
-  email,
-  password,
   loginError,
   loggingIn,
-  onEmail,
-  onPassword,
-  onSubmit,
+  onGoogleLogin,
   onExit,
 }: {
-  email: string;
-  password: string;
   loginError: string | null;
   loggingIn: boolean;
-  onEmail: (v: string) => void;
-  onPassword: (v: string) => void;
-  onSubmit: (e: React.FormEvent) => void;
+  onGoogleLogin: () => void;
   onExit: () => void;
 }) {
-  const [mode, setMode] = useState<'login' | 'forgot_form' | 'email_received' | 'reset_password'>('login');
-  const [forgotEmail, setForgotEmail] = useState(adminGetAdminEmail());
-  const [forgotError, setForgotError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-
-  // Reset form states
-  const [newPass, setNewPass] = useState('');
-  const [confirmPass, setConfirmPass] = useState('');
-  const [resetError, setResetError] = useState<string | null>(null);
-  const [resetSuccess, setResetSuccess] = useState(false);
-
-  const handleForgotSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setForgotError(null);
-    setSending(true);
-    try {
-      await adminResetPassword(forgotEmail);
-      setMode('email_received');
-    } catch (err) {
-      setForgotError(err instanceof Error ? err.message : 'No se pudo procesar la solicitud');
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleResetSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setResetError(null);
-    if (newPass.length < 6) {
-      setResetError('La contraseña debe tener al menos 6 caracteres.');
-      return;
-    }
-    if (newPass !== confirmPass) {
-      setResetError('Las contraseñas no coinciden.');
-      return;
-    }
-    try {
-      await adminSetNewPassword(newPass);
-      setResetSuccess(true);
-      onPassword(newPass);
-      setTimeout(() => {
-        setResetSuccess(false);
-        setMode('login');
-      }, 2000);
-    } catch (err) {
-      setResetError(err instanceof Error ? err.message : 'Error al guardar');
-    }
-  };
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
         <div className="px-6 py-6 bg-slate-900 text-center border-b border-slate-800">
           <ShieldCheck className="w-12 h-12 text-blue-400 mx-auto mb-2" />
           <h1 className="text-xl font-bold text-white">Panel de Administración</h1>
-          <p className="text-xs text-slate-400 mt-1">TalentoCrux · Gestión CABA</p>
+          <p className="text-xs text-slate-400 mt-1">TalentoCrux · Gestión CABA en la nube</p>
         </div>
 
-        <div className="p-6">
-          {mode === 'login' && (
-            <form onSubmit={onSubmit} className="space-y-4">
-              {loginError && (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200">
-                  <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-red-600">{loginError}</p>
-                </div>
-              )}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Correo electrónico</label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                  <input
-                    required
-                    type="email"
-                    value={email}
-                    onChange={(e) => onEmail(e.target.value)}
-                    placeholder="admin@cruxtalento.com"
-                    className="w-full pl-10 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Contraseña</label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                  <input
-                    required
-                    type="password"
-                    value={password}
-                    onChange={(e) => onPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full pl-10 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                  />
-                </div>
-              </div>
-              <button
-                type="submit"
-                disabled={loggingIn}
-                className="w-full py-3 rounded-xl bg-blue-700 text-white text-sm font-bold hover:bg-blue-800 active:scale-95 transition-all disabled:opacity-60 flex items-center justify-center gap-2 shadow-md shadow-blue-200"
-              >
-                {loggingIn ? <><Loader2 className="w-4 h-4 animate-spin" /> Ingresando…</> : 'Ingresar al panel'}
-              </button>
-              <div className="flex items-center justify-between pt-2">
-                <button
-                  type="button"
-                  onClick={() => setMode('forgot_form')}
-                  className="text-xs text-slate-500 hover:text-blue-700 font-semibold"
-                >
-                  Olvidé mi contraseña
-                </button>
-                <button
-                  type="button"
-                  onClick={onExit}
-                  className="text-xs text-slate-400 hover:text-slate-600 font-semibold"
-                >
-                  ← Volver al sitio
-                </button>
-              </div>
-            </form>
-          )}
-
-          {mode === 'forgot_form' && (
-            <form onSubmit={handleForgotSubmit} className="space-y-4">
-              {forgotError && (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" /> {forgotError}
-                </div>
-              )}
-              <h2 className="text-base font-bold text-slate-900">Recuperar contraseña</h2>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Ingresá tu correo de administrador para recibir el correo con el enlace directo para restablecerla.
-              </p>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Correo de Administrador</label>
-                <input
-                  required
-                  type="email"
-                  value={forgotEmail}
-                  onChange={(e) => setForgotEmail(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={sending}
-                className="w-full py-3 rounded-xl bg-blue-700 text-white text-sm font-bold hover:bg-blue-800 disabled:opacity-60 flex items-center justify-center gap-2"
-              >
-                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                Enviar correo de recuperación
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('login')}
-                className="w-full text-xs text-slate-500 hover:text-slate-700 font-semibold text-center"
-              >
-                ← Volver al inicio de sesión
-              </button>
-            </form>
-          )}
-
-          {mode === 'email_received' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/80 space-y-3">
-                <div className="flex items-center gap-2 text-blue-900 font-bold text-xs uppercase tracking-wide">
-                  <Mail className="w-4 h-4 text-blue-600" />
-                  Bandeja de Entrada: Correo Recibido
-                </div>
-                <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs space-y-2 text-slate-700 shadow-sm">
-                  <p className="font-semibold text-slate-900">De: soporte@talentocrux.com</p>
-                  <p>Para: <strong>{forgotEmail}</strong></p>
-                  <hr className="border-slate-100 my-1" />
-                  <p className="leading-relaxed">
-                    Hola Administrador. Recibimos una solicitud para restablecer tu contraseña en TalentoCrux.
-                  </p>
-                  {/* The requested specific phrasing */}
-                  <div className="py-2 text-center">
-                    <button
-                      type="button"
-                      onClick={() => setMode('reset_password')}
-                      className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition-all hover:scale-[1.02] active:scale-95 inline-flex items-center gap-1.5"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      Si olvidaste la clave haz click aquí para reestablecerla
-                    </button>
-                  </div>
-                  <p className="text-[10px] text-slate-400 text-center">
-                    (Al hacer clic podés definir directamente la contraseña que quieras).
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setMode('login')}
-                className="w-full text-xs text-slate-500 hover:text-slate-700 font-semibold text-center"
-              >
-                ← Volver
-              </button>
+        <div className="p-6 space-y-5">
+          {loginError && (
+            <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200">
+              <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-red-600">{loginError}</p>
             </div>
           )}
 
-          {mode === 'reset_password' && (
-            <div className="space-y-4">
-              <h2 className="text-base font-bold text-slate-900">Definir nueva contraseña</h2>
-              <p className="text-xs text-slate-600">
-                Elegí la contraseña que prefieras para tu cuenta de administrador ({forgotEmail}).
-              </p>
-
-              {resetSuccess ? (
-                <div className="text-center py-6 space-y-2">
-                  <CheckCircle2 className="w-12 h-12 text-green-500 mx-auto" />
-                  <p className="text-sm font-bold text-slate-800">¡Contraseña restablecida con éxito!</p>
-                  <p className="text-xs text-slate-500">Redirigiendo al inicio de sesión…</p>
-                </div>
-              ) : (
-                <form onSubmit={handleResetSubmit} className="space-y-3">
-                  {resetError && (
-                    <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">
-                      {resetError}
-                    </div>
-                  )}
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Nueva contraseña</label>
-                    <input
-                      required
-                      type="password"
-                      value={newPass}
-                      onChange={(e) => setNewPass(e.target.value)}
-                      placeholder="Mínimo 6 caracteres"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Confirmar nueva contraseña</label>
-                    <input
-                      required
-                      type="password"
-                      value={confirmPass}
-                      onChange={(e) => setConfirmPass(e.target.value)}
-                      placeholder="Repetí la contraseña"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-bold shadow-md transition-colors"
-                  >
-                    Guardar nueva contraseña
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode('login')}
-                    className="w-full text-xs text-slate-500 hover:text-slate-700 font-semibold text-center"
-                  >
-                    Cancelar y volver
-                  </button>
-                </form>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Email Changer (Requires current password to validate identity) ──
-
-function EmailChanger({
-  currentEmail,
-  onEmailUpdated,
-}: {
-  currentEmail: string;
-  onEmailUpdated: (email: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [password, setPassword] = useState('');
-  const [newEmail, setNewEmail] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSaving(true);
-    try {
-      await adminChangeEmail(password, newEmail);
-      setSuccess(true);
-      onEmailUpdated(newEmail.trim().toLowerCase());
-      setPassword('');
-      setNewEmail('');
-      setTimeout(() => {
-        setOpen(false);
-        setSuccess(false);
-      }, 2000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cambiar email');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (!open) {
-    return (
-      <button
-        onClick={() => { setOpen(true); setNewEmail(currentEmail); }}
-        className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold transition-colors"
-        title="Cambiar correo de administrador"
-      >
-        <AtSign className="w-4 h-4 text-blue-400" />
-        <span className="hidden sm:inline">Cambiar email</span>
-      </button>
-    );
-  }
-
-  return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setOpen(false)} />
-      <div className="relative w-full max-w-sm bg-white rounded-2xl shadow-2xl p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold text-slate-900">Cambiar email de admin</h3>
-          <button onClick={() => setOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {success ? (
-          <div className="flex flex-col items-center py-6 text-center">
-            <CheckCircle2 className="w-12 h-12 text-green-500 mb-2" />
-            <p className="text-sm font-bold text-slate-800">¡Email de admin actualizado!</p>
-            <p className="text-xs text-slate-500 mt-1">El nuevo correo es tu identificador para los próximos inicios de sesión.</p>
-          </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {error && <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">{error}</div>}
-            <p className="text-xs text-slate-500">
-              Para cambiar tu correo de administrador, ingresá tu contraseña actual para validar tu identidad.
+          <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-100 space-y-1.5 text-xs text-slate-600">
+            <p className="font-bold text-slate-800">Acceso seguro con Google</p>
+            <p className="leading-relaxed">
+              Iniciá sesión con tu cuenta de Google autorizada (<strong>{BOOTSTRAPPED_ADMIN_EMAIL}</strong>) para revisar nuevos registros en tiempo real y aprobar profesionales, cursos y anuncios.
             </p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Nuevo correo electrónico</label>
-              <input
-                required
-                type="email"
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-                placeholder="admin@cruxtalento.com"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Contraseña actual (para validar)</label>
-              <input
-                required
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={saving}
-              className="w-full py-2.5 rounded-xl bg-blue-700 text-white text-sm font-bold hover:bg-blue-800 disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
-            >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              Guardar nuevo email
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ── Password Changer ──
-
-function PasswordChanger() {
-  const [open, setOpen] = useState(false);
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
-  const [loading, setLoading] = useState(false);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (next.length < 6) {
-      setError('La nueva contraseña debe tener al menos 6 caracteres.');
-      return;
-    }
-    if (next !== confirm) {
-      setError('Las contraseñas no coinciden.');
-      return;
-    }
-    setLoading(true);
-    try {
-      await adminChangePassword(current, next);
-      setSuccess(true);
-      setCurrent('');
-      setNext('');
-      setConfirm('');
-      setTimeout(() => {
-        setOpen(false);
-        setSuccess(false);
-      }, 2000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cambiar la contraseña');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (!open) {
-    return (
-      <button
-        onClick={() => setOpen(true)}
-        className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold transition-colors"
-      >
-        <KeyRound className="w-4 h-4 text-amber-400" />
-        <span className="hidden sm:inline">Cambiar clave</span>
-      </button>
-    );
-  }
-
-  return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setOpen(false)} />
-      <div className="relative w-full max-w-sm bg-white rounded-2xl shadow-2xl p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold text-slate-900">Cambiar clave de admin</h3>
-          <button onClick={() => setOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        {success ? (
-          <div className="flex flex-col items-center py-6 text-center">
-            <CheckCircle2 className="w-12 h-12 text-green-500 mb-2" />
-            <p className="text-sm font-bold text-slate-800">¡Contraseña actualizada!</p>
-            <p className="text-xs text-slate-500 mt-1">Podrás usar tu nueva contraseña en los próximos inicios de sesión.</p>
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {error && <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">{error}</div>}
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Contraseña actual</label>
-              <input
-                required
-                type="password"
-                value={current}
-                onChange={(e) => setCurrent(e.target.value)}
-                placeholder="Ingresá contraseña actual (ej. admin123)"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Nueva contraseña</label>
-              <input
-                required
-                type="password"
-                value={next}
-                onChange={(e) => setNext(e.target.value)}
-                placeholder="Mínimo 6 caracteres"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Confirmar nueva contraseña</label>
-              <input
-                required
-                type="password"
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-                placeholder="Repetí la nueva contraseña"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-              />
-            </div>
+
+          <button
+            type="button"
+            onClick={onGoogleLogin}
+            disabled={loggingIn}
+            className="w-full py-3 px-4 rounded-xl bg-blue-700 text-white text-sm font-bold hover:bg-blue-800 active:scale-95 transition-all disabled:opacity-60 flex items-center justify-center gap-2.5 shadow-md shadow-blue-200"
+          >
+            {loggingIn ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Verificando cuenta…
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="w-4 h-4" />
+                Ingresar con Google
+              </>
+            )}
+          </button>
+
+          <div className="flex justify-center pt-1">
             <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-2.5 rounded-xl bg-blue-700 text-white text-sm font-bold hover:bg-blue-800 disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
+              type="button"
+              onClick={onExit}
+              className="text-xs text-slate-400 hover:text-slate-600 font-semibold"
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              Guardar nueva clave
+              ← Volver al sitio
             </button>
-          </form>
-        )}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -696,40 +372,120 @@ function PasswordChanger() {
 
 // ── Tab Button ──
 
-function TabBtn({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string }) {
+function TabBtn({
+  active,
+  onClick,
+  icon,
+  label,
+  badge,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  badge?: number;
+}) {
   return (
     <button
       onClick={onClick}
       className={`flex items-center gap-2 px-4 py-3 border-b-2 text-sm font-semibold transition-colors whitespace-nowrap ${
-        active ? 'border-blue-600 text-blue-700 bg-blue-50/40' : 'border-transparent text-slate-500 hover:text-slate-800'
+        active
+          ? 'border-blue-600 text-blue-700 bg-blue-50/40'
+          : 'border-transparent text-slate-500 hover:text-slate-800'
       }`}
     >
-      {icon} {label}
+      {icon}
+      <span>{label}</span>
+      {typeof badge === 'number' && badge > 0 && (
+        <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold leading-none">
+          {badge}
+        </span>
+      )}
     </button>
   );
 }
 
-// ── NEW: Contacts Tab (Qué persona contactó a qué profesional & envío de link a 2 semanas) ──
+// ── Inline Confirm Button (iFrame-safe replacement for window.confirm) ──
 
-function ContactsTab() {
-  const [contacts, setContacts] = useState<ContactLog[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function ConfirmActionBtn({
+  label,
+  icon,
+  onConfirm,
+  className,
+  title,
+}: {
+  label?: string;
+  icon: React.ReactNode;
+  onConfirm: () => Promise<void> | void;
+  className: string;
+  title?: string;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  if (confirming) {
+    return (
+      <div className="inline-flex items-center gap-1">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async (e) => {
+            e.stopPropagation();
+            setBusy(true);
+            try {
+              await onConfirm();
+            } finally {
+              setBusy(false);
+              setConfirming(false);
+            }
+          }}
+          className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold transition-colors disabled:opacity-60"
+        >
+          {busy ? 'Borrando…' : 'Confirmar'}
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setConfirming(false);
+          }}
+          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold"
+        >
+          No
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        setConfirming(true);
+      }}
+      className={className}
+      title={title}
+    >
+      {icon}
+      {label && <span>{label}</span>}
+    </button>
+  );
+}
+
+// ── Contacts Tab ──
+
+function ContactsTab({
+  contacts,
+  loading,
+  error,
+}: {
+  contacts: ContactLog[];
+  loading: boolean;
+  error: string | null;
+}) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setContacts(await adminListContactLogs());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar contactos');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const handleCopyReviewLink = async (log: ContactLog) => {
     const url = getProfessionalReviewUrl(log.professional_id);
@@ -738,7 +494,7 @@ function ContactsTab() {
       setCopiedId(log.id);
       setTimeout(() => setCopiedId(null), 3500);
     } catch {
-      // fallback
+      // ignore clipboard errors
     }
   };
 
@@ -750,7 +506,9 @@ function ContactsTab() {
   const getWaReminderLink = (log: ContactLog) => {
     const ratingUrl = getProfessionalReviewUrl(log.professional_id);
     const isCourse = log.target_type === 'course';
-    const targetDesc = isCourse ? `el curso '${log.professional_name}'` : `el servicio de ${log.professional_name} (${log.professional_profession})`;
+    const targetDesc = isCourse
+      ? `el curso '${log.professional_name}'`
+      : `el servicio de ${log.professional_name} (${log.professional_profession})`;
     const codeNotice = log.rating_code
       ? `\n\nTu CÓDIGO DE CALIFICACIÓN DE ÚNICO USO es: *${log.rating_code}* (deberás ingresarlo en el enlace para validar tu opinión).`
       : '';
@@ -774,22 +532,34 @@ function ContactsTab() {
   };
 
   const handleRegenerateCode = async (log: ContactLog) => {
+    setNotice(null);
     try {
       const newCode = await adminRegenerateContactCode(log.id);
-      alert(`Nuevo código generado para ${log.client_name}: ${newCode}`);
-      load();
+      setNotice({
+        type: 'ok',
+        text: `Nuevo código generado para ${log.client_name}: ${newCode}`,
+      });
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'Error al generar código');
+      setNotice({
+        type: 'err',
+        text: e instanceof Error ? e.message : 'Error al generar código',
+      });
     }
   };
 
   const handleReactivateCode = async (log: ContactLog) => {
+    setNotice(null);
     try {
       await adminReactivateContactCode(log.id);
-      alert(`Código ${log.rating_code} reactivado con éxito para ${log.client_name}.`);
-      load();
+      setNotice({
+        type: 'ok',
+        text: `Código ${log.rating_code} reactivado con éxito para ${log.client_name}.`,
+      });
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'Error al reactivar código');
+      setNotice({
+        type: 'err',
+        text: e instanceof Error ? e.message : 'Error al reactivar código',
+      });
     }
   };
 
@@ -801,20 +571,41 @@ function ContactsTab() {
             Registro de Contactos y Códigos de Calificación ({contacts.length})
           </h2>
           <p className="text-xs text-slate-500">
-            Personas que contactaron a profesionales o cursos. Cada contacto tiene un código único para calificar a las 2 semanas.
+            Personas que contactaron a profesionales o cursos desde cualquier dispositivo.
           </p>
         </div>
       </div>
+
+      {notice && (
+        <div
+          className={`flex items-center justify-between gap-2 p-3 rounded-xl border text-xs font-semibold ${
+            notice.type === 'ok'
+              ? 'bg-green-50 border-green-200 text-green-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="p-1 rounded hover:bg-black/5"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-16">
           <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
         </div>
       ) : error ? (
-        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">{error}</div>
+        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">
+          {error}
+        </div>
       ) : contacts.length === 0 ? (
         <div className="text-center py-16 text-sm text-slate-400 bg-white rounded-xl border border-slate-200">
-          Aún no se han registrado contactos. Los contactos aparecerán cuando un usuario complete la verificación en el sitio.
+          Aún no se han registrado contactos. Los contactos aparecerán en tiempo real cuando un usuario complete la verificación en el sitio.
         </div>
       ) : (
         <div className="space-y-3">
@@ -828,7 +619,9 @@ function ContactsTab() {
               <div
                 key={log.id}
                 className={`bg-white rounded-xl border p-4 shadow-sm space-y-3 transition-all ${
-                  isTwoWeeks ? 'border-amber-300 ring-1 ring-amber-200' : 'border-slate-200 hover:border-slate-300'
+                  isTwoWeeks
+                    ? 'border-amber-300 ring-1 ring-amber-200'
+                    : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -871,18 +664,27 @@ function ContactsTab() {
                   </div>
                 </div>
 
-                {/* Contact data and rating code block */}
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs bg-slate-50 p-3 rounded-lg border border-slate-100">
                   <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Teléfono / WhatsApp</span>
-                    <span className="font-semibold text-slate-700">{log.client_phone || 'No especificado'}</span>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">
+                      Teléfono / WhatsApp
+                    </span>
+                    <span className="font-semibold text-slate-700">
+                      {log.client_phone || 'No especificado'}
+                    </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Correo Electrónico</span>
-                    <span className="font-semibold text-slate-700 truncate block">{log.client_email || 'No especificado'}</span>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">
+                      Correo Electrónico
+                    </span>
+                    <span className="font-semibold text-slate-700 truncate block">
+                      {log.client_email || 'No especificado'}
+                    </span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Fecha de Contacto</span>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">
+                      Fecha de Contacto
+                    </span>
                     <span className="text-slate-600">
                       {new Date(log.created_at).toLocaleDateString('es-AR', {
                         year: 'numeric',
@@ -894,9 +696,10 @@ function ContactsTab() {
                     </span>
                   </div>
 
-                  {/* Rating Code & Status */}
                   <div className="bg-white p-2 rounded-md border border-slate-200 flex flex-col justify-between">
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Código de Único Uso</span>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">
+                      Código de Único Uso
+                    </span>
                     <div className="flex items-center justify-between gap-1 mt-0.5">
                       <span className="font-mono font-black text-sm text-blue-700 tracking-wider">
                         {log.rating_code || 'TC-PEND'}
@@ -914,7 +717,6 @@ function ContactsTab() {
                   </div>
                 </div>
 
-                {/* Rating actions bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
                   <div className="flex items-center gap-2 flex-wrap">
                     <div className="flex items-center gap-1.5 text-xs text-blue-900 truncate">
@@ -924,7 +726,6 @@ function ContactsTab() {
                       </span>
                     </div>
 
-                    {/* Code management buttons */}
                     <div className="flex items-center gap-1">
                       <button
                         onClick={() => handleRegenerateCode(log)}
@@ -952,10 +753,16 @@ function ContactsTab() {
                     <button
                       onClick={() => handleCopyReviewLink(log)}
                       className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                        copiedId === log.id ? 'bg-green-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        copiedId === log.id
+                          ? 'bg-green-600 text-white'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                       }`}
                     >
-                      {copiedId === log.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedId === log.id ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
                       {copiedId === log.id ? '¡Link copiado!' : 'Copiar link'}
                     </button>
 
@@ -983,17 +790,12 @@ function ContactsTab() {
                       </a>
                     )}
 
-                    <button
-                      onClick={() => {
-                        if (confirm(`¿Eliminar registro de contacto de ${log.client_name}?`)) {
-                          adminDeleteContactLog(log.id).then(load);
-                        }
-                      }}
+                    <ConfirmActionBtn
+                      icon={<Trash2 className="w-3.5 h-3.5" />}
+                      onConfirm={() => adminDeleteContactLog(log.id)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                       title="Eliminar registro"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    />
                   </div>
                 </div>
               </div>
@@ -1007,28 +809,19 @@ function ContactsTab() {
 
 // ── Professionals Tab ──
 
-function ProfessionalsTab() {
-  const [list, setList] = useState<AdminProfessional[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function ProfessionalsTab({
+  list,
+  loading,
+  error,
+}: {
+  list: AdminProfessional[];
+  loading: boolean;
+  error: string | null;
+}) {
   const [editing, setEditing] = useState<AdminProfessional | null>(null);
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState<string>('Todos');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setList(await adminListProfessionals());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
 
   const filtered = filter === 'Todos' ? list : list.filter((p) => p.estado === filter);
 
@@ -1039,7 +832,7 @@ function ProfessionalsTab() {
       setCopiedId(p.id);
       setTimeout(() => setCopiedId(null), 3500);
     } catch {
-      // fallback
+      // ignore clipboard errors
     }
   };
 
@@ -1058,7 +851,9 @@ function ProfessionalsTab() {
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h2 className="text-lg font-bold text-slate-800">Profesionales ({list.length})</h2>
-          <p className="text-xs text-slate-500">Revisá multimedia, DNI, matrículas y copiá el link para calificar a las 2 semanas.</p>
+          <p className="text-xs text-slate-500">
+            Las solicitudes enviadas desde cualquier dispositivo aparecen aquí en tiempo real.
+          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -1074,10 +869,15 @@ function ProfessionalsTab() {
                 key={f}
                 onClick={() => setFilter(f)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  filter === f ? 'bg-blue-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  filter === f
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
                 {f}
+                {f === 'Pendiente' && list.filter((x) => x.estado === 'Pendiente').length > 0
+                  ? ` (${list.filter((x) => x.estado === 'Pendiente').length})`
+                  : ''}
               </button>
             ))}
           </div>
@@ -1089,7 +889,9 @@ function ProfessionalsTab() {
           <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
         </div>
       ) : error ? (
-        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">{error}</div>
+        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">
+          {error}
+        </div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-sm text-slate-400 bg-white rounded-xl border border-slate-200">
           No hay profesionales en este estado.
@@ -1097,18 +899,28 @@ function ProfessionalsTab() {
       ) : (
         <div className="grid grid-cols-1 gap-3">
           {filtered.map((p) => (
-            <div key={p.id} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden hover:border-slate-300 transition-all">
+            <div
+              key={p.id}
+              className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden hover:border-slate-300 transition-all"
+            >
               <div className="flex flex-col sm:flex-row">
                 <div className="w-full sm:w-36 h-36 sm:h-auto flex-shrink-0 bg-slate-100 relative">
                   {p.photo_url ? (
-                    <img src={p.photo_url} alt={p.name} className="w-full h-full object-cover" />
+                    <img
+                      src={p.photo_url}
+                      alt={p.name}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-3xl font-bold text-slate-300">
                       {p.name.charAt(0)}
                     </div>
                   )}
                   {p.verificado && (
-                    <span className="absolute top-2 left-2 bg-green-600 text-white p-1 rounded-full shadow" title="Matriculado verificado">
+                    <span
+                      className="absolute top-2 left-2 bg-green-600 text-white p-1 rounded-full shadow"
+                      title="Matriculado verificado"
+                    >
                       <ShieldCheck className="w-3.5 h-3.5" />
                     </span>
                   )}
@@ -1118,10 +930,18 @@ function ProfessionalsTab() {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <h3 className="text-base font-bold text-slate-900">{p.name}</h3>
-                      <p className="text-xs text-blue-700 font-semibold">{p.profession} · {p.neighborhood}</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">Horarios: {p.schedule} | WA: {p.whatsapp}</p>
+                      <p className="text-xs text-blue-700 font-semibold">
+                        {p.profession} · {p.neighborhood}
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Horarios: {p.schedule} | WA: {p.whatsapp}
+                      </p>
                     </div>
-                    <span className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${estadoBadge(p.estado)}`}>
+                    <span
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${estadoBadge(
+                        p.estado
+                      )}`}
+                    >
                       {p.estado}
                     </span>
                   </div>
@@ -1140,18 +960,18 @@ function ProfessionalsTab() {
                     )}
                     <span className="flex items-center gap-1 text-[11px] text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-100">
                       <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                      {p.rating_avg.toFixed(1)} ({p.review_count} {p.review_count === 1 ? 'opinión' : 'opiniones'})
+                      {p.rating_avg.toFixed(1)} ({p.review_count}{' '}
+                      {p.review_count === 1 ? 'opinión' : 'opiniones'})
                     </span>
-                    <span className="text-[11px] text-slate-400">
-                      {p.clicks_contacto} clicks
-                    </span>
+                    <span className="text-[11px] text-slate-400">{p.clicks_contacto} clicks</span>
                   </div>
 
-                  {/* Rating 2-week URL copy bar */}
                   <div className="p-2.5 rounded-lg bg-blue-50/70 border border-blue-100 flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-1.5 text-xs text-blue-900 min-w-0">
                       <Link2 className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                      <span className="font-semibold truncate">URL para calificar a las 2 semanas:</span>
+                      <span className="font-semibold truncate">
+                        URL para calificar a las 2 semanas:
+                      </span>
                       <code className="text-[11px] bg-white px-2 py-0.5 rounded border border-blue-200 text-blue-700 truncate max-w-[200px] sm:max-w-xs">
                         {getProfessionalReviewUrl(p.id)}
                       </code>
@@ -1165,7 +985,11 @@ function ProfessionalsTab() {
                             : 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm'
                         }`}
                       >
-                        {copiedId === p.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedId === p.id ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
                         {copiedId === p.id ? '¡Copiado!' : 'Copiar link'}
                       </button>
                       <a
@@ -1180,14 +1004,13 @@ function ProfessionalsTab() {
                     </div>
                   </div>
 
-                  {/* Admin actions */}
                   <div className="flex flex-wrap gap-1.5 pt-2">
                     {p.estado !== 'Aprobado' && (
                       <ActBtn
                         icon={<CheckCircle2 className="w-3.5 h-3.5" />}
                         label="Aprobar"
                         color="green"
-                        onClick={() => adminSetProfessionalEstado(p.id, 'Aprobado').then(load)}
+                        onClick={() => adminSetProfessionalEstado(p.id, 'Aprobado')}
                       />
                     )}
                     {p.estado !== 'Rechazado' && (
@@ -1195,7 +1018,7 @@ function ProfessionalsTab() {
                         icon={<XCircle className="w-3.5 h-3.5" />}
                         label="Rechazar"
                         color="red"
-                        onClick={() => adminSetProfessionalEstado(p.id, 'Rechazado').then(load)}
+                        onClick={() => adminSetProfessionalEstado(p.id, 'Rechazado')}
                       />
                     )}
                     {p.estado === 'Aprobado' && (
@@ -1203,7 +1026,7 @@ function ProfessionalsTab() {
                         icon={<Pause className="w-3.5 h-3.5" />}
                         label="Pausar"
                         color="slate"
-                        onClick={() => adminSetProfessionalEstado(p.id, 'Pausado').then(load)}
+                        onClick={() => adminSetProfessionalEstado(p.id, 'Pausado')}
                       />
                     )}
                     {p.estado === 'Pausado' && (
@@ -1211,7 +1034,7 @@ function ProfessionalsTab() {
                         icon={<Play className="w-3.5 h-3.5" />}
                         label="Reactivar"
                         color="green"
-                        onClick={() => adminSetProfessionalEstado(p.id, 'Aprobado').then(load)}
+                        onClick={() => adminSetProfessionalEstado(p.id, 'Aprobado')}
                       />
                     )}
                     <ActBtn
@@ -1226,15 +1049,11 @@ function ProfessionalsTab() {
                       color="slate"
                       onClick={() => setEditing(p)}
                     />
-                    <ActBtn
+                    <ConfirmActionBtn
                       icon={<Trash2 className="w-3.5 h-3.5" />}
                       label="Eliminar"
-                      color="red"
-                      onClick={() => {
-                        if (confirm(`¿Eliminar a ${p.name}? Esta acción borrará al profesional.`)) {
-                          adminDeleteProfessional(p.id).then(load);
-                        }
-                      }}
+                      onConfirm={() => adminDeleteProfessional(p.id)}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
                     />
                   </div>
                 </div>
@@ -1248,24 +1067,21 @@ function ProfessionalsTab() {
         <EditProfessionalModal
           prof={editing}
           onClose={() => setEditing(null)}
-          onSaved={load}
+          onSaved={() => {}}
         />
       )}
 
       {creating && (
         <AdminAddProfessionalModal
           onClose={() => setCreating(false)}
-          onCreated={() => {
-            setCreating(false);
-            load();
-          }}
+          onCreated={() => setCreating(false)}
         />
       )}
     </div>
   );
 }
 
-// ── Admin Direct Add Professional Modal (all fields optional, no terms) ──
+// ── Admin Direct Add Professional Modal ──
 
 function AdminAddProfessionalModal({
   onClose,
@@ -1321,7 +1137,8 @@ function AdminAddProfessionalModal({
     }
   };
 
-  const cls = 'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
+  const cls =
+    'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
 
   return (
     <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
@@ -1333,7 +1150,9 @@ function AdminAddProfessionalModal({
               <Plus className="w-5 h-5 text-blue-400" />
               Agregar Profesional desde Admin
             </h3>
-            <p className="text-xs text-slate-400">Todos los campos son opcionales y no se solicitan términos ni condiciones.</p>
+            <p className="text-xs text-slate-400">
+              Todos los campos son opcionales y se publica directo en la nube.
+            </p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-white/80 hover:bg-white/10">
             <X className="w-5 h-5" />
@@ -1341,35 +1160,71 @@ function AdminAddProfessionalModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {error && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">{error}</div>}
+          {error && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">
+              {error}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Nombre completo (opcional)">
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Juan Pérez" className={cls} />
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ej: Juan Pérez"
+                className={cls}
+              />
             </Field>
             <Field label="Oficio / Profesión (opcional)">
-              <input value={profession} onChange={(e) => setProfession(e.target.value)} placeholder="Ej: Gasista Matriculado" className={cls} />
+              <input
+                value={profession}
+                onChange={(e) => setProfession(e.target.value)}
+                placeholder="Ej: Gasista Matriculado"
+                className={cls}
+              />
             </Field>
             <Field label="Categoría">
-              <select value={category} onChange={(e) => setCategory(e.target.value as CategoryId)} className={cls}>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as CategoryId)}
+                className={cls}
+              >
                 {CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.id}>{c.label}</option>
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
                 ))}
               </select>
             </Field>
             <Field label="Barrio en CABA (opcional)">
-              <select value={neighborhood} onChange={(e) => setNeighborhood(e.target.value)} className={cls}>
+              <select
+                value={neighborhood}
+                onChange={(e) => setNeighborhood(e.target.value)}
+                className={cls}
+              >
                 <option value="">Seleccionar barrio (opcional)</option>
                 {NEIGHBORHOODS.filter((n) => n !== 'Todos los barrios').map((n) => (
-                  <option key={n} value={n}>{n}</option>
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
                 ))}
               </select>
             </Field>
             <Field label="WhatsApp de contacto (opcional)">
-              <input value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="Ej: 5491155551234" className={cls} />
+              <input
+                value={whatsapp}
+                onChange={(e) => setWhatsapp(e.target.value)}
+                placeholder="Ej: 5491155551234"
+                className={cls}
+              />
             </Field>
             <Field label="Horario de atención (opcional)">
-              <input value={schedule} onChange={(e) => setSchedule(e.target.value)} placeholder="Ej: Lun a Vie 8:00 a 18:00" className={cls} />
+              <input
+                value={schedule}
+                onChange={(e) => setSchedule(e.target.value)}
+                placeholder="Ej: Lun a Vie 8:00 a 18:00"
+                className={cls}
+              />
             </Field>
           </div>
 
@@ -1385,10 +1240,21 @@ function AdminAddProfessionalModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Número de Matrícula (opcional)">
-              <input value={numeroMatricula} onChange={(e) => setNumeroMatricula(e.target.value)} placeholder="Ej: COPIME-12345" className={cls} />
+              <input
+                value={numeroMatricula}
+                onChange={(e) => setNumeroMatricula(e.target.value)}
+                placeholder="Ej: COPIME-12345"
+                className={cls}
+              />
             </Field>
             <Field label="Estado inicial">
-              <select value={estado} onChange={(e) => setEstado(e.target.value as 'Aprobado' | 'Pendiente' | 'Pausado')} className={cls}>
+              <select
+                value={estado}
+                onChange={(e) =>
+                  setEstado(e.target.value as 'Aprobado' | 'Pendiente' | 'Pausado')
+                }
+                className={cls}
+              >
                 <option value="Aprobado">Aprobado (Visible en el sitio)</option>
                 <option value="Pendiente">Pendiente</option>
                 <option value="Pausado">Pausado</option>
@@ -1404,17 +1270,25 @@ function AdminAddProfessionalModal({
               onChange={(e) => setVerificado(e.target.checked)}
               className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer"
             />
-            <label htmlFor="prof-add-verificado" className="text-xs font-semibold text-slate-700 cursor-pointer">
+            <label
+              htmlFor="prof-add-verificado"
+              className="text-xs font-semibold text-slate-700 cursor-pointer"
+            >
               Marcar perfil con tilde de Verificado
             </label>
           </div>
 
-          {/* Multimedia uploads / URLs */}
           <div className="border border-slate-200 bg-slate-50/70 rounded-xl p-4 space-y-3">
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wide">Multimedia y Documentos (Todos opcionales)</h4>
+            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+              Multimedia y Documentos (Todos opcionales)
+            </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <FileUpload label="Foto de Perfil" onChange={(b64) => setPhotoUrl(b64 || '')} required={false} />
+                <FileUpload
+                  label="Foto de Perfil"
+                  onChange={(b64) => setPhotoUrl(b64 || '')}
+                  required={false}
+                />
                 <input
                   type="url"
                   value={photoUrl.startsWith('data:') ? '' : photoUrl}
@@ -1424,7 +1298,11 @@ function AdminAddProfessionalModal({
                 />
               </div>
               <div>
-                <FileUpload label="DNI Frente" onChange={(b64) => setDniFrente(b64 || '')} required={false} />
+                <FileUpload
+                  label="DNI Frente"
+                  onChange={(b64) => setDniFrente(b64 || '')}
+                  required={false}
+                />
                 <input
                   type="url"
                   value={dniFrente.startsWith('data:') ? '' : dniFrente}
@@ -1434,7 +1312,11 @@ function AdminAddProfessionalModal({
                 />
               </div>
               <div>
-                <FileUpload label="DNI Dorso" onChange={(b64) => setDniDorso(b64 || '')} required={false} />
+                <FileUpload
+                  label="DNI Dorso"
+                  onChange={(b64) => setDniDorso(b64 || '')}
+                  required={false}
+                />
                 <input
                   type="url"
                   value={dniDorso.startsWith('data:') ? '' : dniDorso}
@@ -1444,7 +1326,11 @@ function AdminAddProfessionalModal({
                 />
               </div>
               <div>
-                <FileUpload label="Foto Matrícula" onChange={(b64) => setFotoMatricula(b64 || '')} required={false} />
+                <FileUpload
+                  label="Foto Matrícula"
+                  onChange={(b64) => setFotoMatricula(b64 || '')}
+                  required={false}
+                />
                 <input
                   type="url"
                   value={fotoMatricula.startsWith('data:') ? '' : fotoMatricula}
@@ -1469,7 +1355,11 @@ function AdminAddProfessionalModal({
               disabled={saving}
               className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow transition-all flex items-center gap-1.5 disabled:opacity-60"
             >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {saving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
               Guardar Profesional
             </button>
           </div>
@@ -1512,15 +1402,16 @@ function EditProfessionalModal({
 
   useEffect(() => {
     setLoadingImgs(true);
-    Promise.all([
-      getPrivateImageUrl(prof.dni_frente_path).catch(() => ''),
-      getPrivateImageUrl(prof.dni_dorso_path).catch(() => ''),
-      getPrivateImageUrl(prof.foto_matricula_path).catch(() => ''),
-    ])
-      .then(([f, d, m]) => {
-        setDniFrente(f || prof.dni_frente_path);
-        setDniDorso(d || prof.dni_dorso_path);
-        setMatricula(m || prof.foto_matricula_path);
+    adminGetProfessionalDocs(prof.id)
+      .then((docs) => {
+        setDniFrente(docs.dni_frente_path || prof.dni_frente_path || '');
+        setDniDorso(docs.dni_dorso_path || prof.dni_dorso_path || '');
+        setMatricula(docs.foto_matricula_path || prof.foto_matricula_path || '');
+      })
+      .catch(() => {
+        setDniFrente(prof.dni_frente_path || '');
+        setDniDorso(prof.dni_dorso_path || '');
+        setMatricula(prof.foto_matricula_path || '');
       })
       .finally(() => setLoadingImgs(false));
   }, [prof]);
@@ -1541,7 +1432,6 @@ function EditProfessionalModal({
   };
 
   const handleDeleteMedia = async (type: ProfessionalMediaType) => {
-    if (!confirm('¿Seguro que deseas eliminar este archivo multimedia? Esta acción vaciará el campo.')) return;
     try {
       await adminDeleteProfessionalMedia(prof.id, type);
       if (type === 'photo_url') setForm((f) => ({ ...f, photo_url: '' }));
@@ -1554,7 +1444,8 @@ function EditProfessionalModal({
     }
   };
 
-  const cls = 'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
+  const cls =
+    'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
 
   return (
     <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
@@ -1563,7 +1454,9 @@ function EditProfessionalModal({
         <div className="sticky top-0 flex items-center justify-between px-5 py-4 bg-slate-900 text-white rounded-t-2xl z-10">
           <div>
             <h3 className="text-base font-bold">Revisión de Profesional & Multimedia</h3>
-            <p className="text-xs text-slate-400">Inspeccioná documentos, eliminá fotos inadecuadas y editá sus datos</p>
+            <p className="text-xs text-slate-400">
+              Inspeccioná documentos privados (solo admin), eliminá fotos inadecuadas y editá sus datos
+            </p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-white/80 hover:bg-white/10">
             <X className="w-5 h-5" />
@@ -1571,9 +1464,12 @@ function EditProfessionalModal({
         </div>
 
         <form onSubmit={handleSave} className="p-5 space-y-5">
-          {error && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">{error}</div>}
+          {error && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">
+              {error}
+            </div>
+          )}
 
-          {/* Section: Multimedia & Documents */}
           <div className="border border-slate-200 bg-slate-50/60 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
@@ -1593,7 +1489,7 @@ function EditProfessionalModal({
                 <PrivateImg
                   label="Foto de Perfil"
                   url={form.photo_url}
-                  onClick={() => setActiveMedia(form.photo_url)}
+                  onClick={() => form.photo_url && setActiveMedia(form.photo_url)}
                   onDelete={() => handleDeleteMedia('photo_url')}
                 />
                 <PrivateImg
@@ -1621,32 +1517,69 @@ function EditProfessionalModal({
             </p>
           </div>
 
-          {/* Form details */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Nombre completo">
-              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={cls} />
+              <input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className={cls}
+              />
             </Field>
             <Field label="Oficio / Profesión">
-              <input value={form.profession} onChange={(e) => setForm({ ...form, profession: e.target.value })} className={cls} />
+              <input
+                value={form.profession}
+                onChange={(e) => setForm({ ...form, profession: e.target.value })}
+                className={cls}
+              />
             </Field>
             <Field label="Barrio en CABA">
-              <input value={form.neighborhood} onChange={(e) => setForm({ ...form, neighborhood: e.target.value })} className={cls} />
+              <input
+                value={form.neighborhood}
+                onChange={(e) => setForm({ ...form, neighborhood: e.target.value })}
+                className={cls}
+              />
             </Field>
             <Field label="Horarios de atención">
-              <input value={form.schedule} onChange={(e) => setForm({ ...form, schedule: e.target.value })} className={cls} />
+              <input
+                value={form.schedule}
+                onChange={(e) => setForm({ ...form, schedule: e.target.value })}
+                className={cls}
+              />
             </Field>
             <Field label="WhatsApp (sin 0 ni 15)">
-              <input value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} className={cls} />
+              <input
+                value={form.whatsapp}
+                onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
+                className={cls}
+              />
             </Field>
-            <Field label="Categoría (hogar, diseno, etc.)">
-              <input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className={cls} />
+            <Field label="Categoría">
+              <select
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+                className={cls}
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="N° de Matrícula (opcional)">
-              <input value={form.numero_matricula} onChange={(e) => setForm({ ...form, numero_matricula: e.target.value })} className={cls} />
+              <input
+                value={form.numero_matricula}
+                onChange={(e) => setForm({ ...form, numero_matricula: e.target.value })}
+                className={cls}
+              />
             </Field>
             <Field label="URL Foto de Perfil">
               <div className="flex gap-1.5">
-                <input value={form.photo_url} onChange={(e) => setForm({ ...form, photo_url: e.target.value })} className={cls} />
+                <input
+                  value={form.photo_url}
+                  onChange={(e) => setForm({ ...form, photo_url: e.target.value })}
+                  className={cls}
+                />
                 {form.photo_url && (
                   <button
                     type="button"
@@ -1696,16 +1629,22 @@ function EditProfessionalModal({
               disabled={saving}
               className="px-5 py-2.5 rounded-xl bg-blue-700 text-white text-xs font-bold hover:bg-blue-800 disabled:opacity-60 flex items-center gap-2 shadow-md"
             >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {saving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
               Guardar cambios
             </button>
           </div>
         </form>
       </div>
 
-      {/* Fullscreen media viewer */}
       {activeMedia && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/80" onClick={() => setActiveMedia(null)}>
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/80"
+          onClick={() => setActiveMedia(null)}
+        >
           <div className="relative max-w-3xl max-h-[90vh] overflow-hidden rounded-2xl bg-black">
             <button
               onClick={() => setActiveMedia(null)}
@@ -1713,7 +1652,11 @@ function EditProfessionalModal({
             >
               <X className="w-5 h-5" />
             </button>
-            <img src={activeMedia} alt="Documento" className="max-w-full max-h-[85vh] object-contain" />
+            <img
+              src={activeMedia}
+              alt="Documento"
+              className="max-w-full max-h-[85vh] object-contain"
+            />
           </div>
         </div>
       )}
@@ -1735,20 +1678,17 @@ function PrivateImg({
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between">
-        <p className="text-[10px] font-bold text-slate-600 uppercase tracking-wide truncate">{label}</p>
+        <p className="text-[10px] font-bold text-slate-600 uppercase tracking-wide truncate">
+          {label}
+        </p>
         {url && onDelete && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete();
-            }}
+          <ConfirmActionBtn
+            icon={<Trash2 className="w-2.5 h-2.5" />}
+            label="Borrar"
+            onConfirm={onDelete}
             className="text-[10px] text-red-500 hover:text-red-700 flex items-center gap-0.5 hover:underline font-semibold"
             title={`Eliminar ${label}`}
-          >
-            <Trash2 className="w-2.5 h-2.5" />
-            Borrar
-          </button>
+          />
         )}
       </div>
       {url ? (
@@ -1763,19 +1703,6 @@ function PrivateImg({
               <Eye className="w-4 h-4" />
             </div>
           </button>
-          {onDelete && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete();
-              }}
-              className="absolute top-1 right-1 p-1 bg-red-600/90 hover:bg-red-700 text-white rounded-md shadow opacity-0 group-hover:opacity-100 transition-opacity"
-              title={`Eliminar ${label}`}
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-          )}
         </div>
       ) : (
         <div className="w-full h-24 rounded-lg border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-300 bg-white p-2 text-center">
@@ -1789,26 +1716,17 @@ function PrivateImg({
 
 // ── Courses Tab ──
 
-function CoursesTab() {
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function CoursesTab({
+  courses,
+  loading,
+  error,
+}: {
+  courses: Course[];
+  loading: boolean;
+  error: string | null;
+}) {
   const [editing, setEditing] = useState<Course | null>(null);
   const [creating, setCreating] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setCourses(await adminListCourses());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar cursos');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
 
   const estadoBadge = (estado?: string) => {
     const s = estado || 'Activo';
@@ -1825,8 +1743,12 @@ function CoursesTab() {
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h2 className="text-lg font-bold text-slate-800">Cursos y Talleres ({courses.length})</h2>
-          <p className="text-xs text-slate-500">Aprobá, modificá los precios o pausá cursos publicados por profesionales.</p>
+          <h2 className="text-lg font-bold text-slate-800">
+            Cursos y Talleres ({courses.length})
+          </h2>
+          <p className="text-xs text-slate-500">
+            Aprobá, modificá precios o pausá cursos publicados por profesionales en tiempo real.
+          </p>
         </div>
         <button
           onClick={() => setCreating(true)}
@@ -1842,7 +1764,9 @@ function CoursesTab() {
           <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
         </div>
       ) : error ? (
-        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">{error}</div>
+        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">
+          {error}
+        </div>
       ) : courses.length === 0 ? (
         <div className="text-center py-16 text-sm text-slate-400 bg-white rounded-xl border border-slate-200">
           No hay cursos registrados.
@@ -1850,13 +1774,22 @@ function CoursesTab() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {courses.map((c) => (
-            <div key={c.id} className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-2 hover:border-slate-300 transition-all">
+            <div
+              key={c.id}
+              className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-2 hover:border-slate-300 transition-all"
+            >
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">{c.nombreCurso}</h3>
-                  <p className="text-xs text-blue-700 font-semibold">Instructor: {c.instructor}</p>
+                  <p className="text-xs text-blue-700 font-semibold">
+                    Instructor: {c.instructor}
+                  </p>
                 </div>
-                <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${estadoBadge(c.estado)}`}>
+                <span
+                  className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${estadoBadge(
+                    c.estado
+                  )}`}
+                >
                   {c.estado || 'Activo'}
                 </span>
               </div>
@@ -1884,7 +1817,7 @@ function CoursesTab() {
                     icon={<CheckCircle2 className="w-3.5 h-3.5" />}
                     label="Activar"
                     color="green"
-                    onClick={() => adminSetCourseEstado(c.id, 'Activo').then(load)}
+                    onClick={() => adminSetCourseEstado(c.id, 'Activo')}
                   />
                 )}
                 {c.estado === 'Activo' && (
@@ -1892,7 +1825,7 @@ function CoursesTab() {
                     icon={<Pause className="w-3.5 h-3.5" />}
                     label="Pausar"
                     color="slate"
-                    onClick={() => adminSetCourseEstado(c.id, 'Pausado').then(load)}
+                    onClick={() => adminSetCourseEstado(c.id, 'Pausado')}
                   />
                 )}
                 <ActBtn
@@ -1901,15 +1834,11 @@ function CoursesTab() {
                   color="slate"
                   onClick={() => setEditing(c)}
                 />
-                <ActBtn
+                <ConfirmActionBtn
                   icon={<Trash2 className="w-3.5 h-3.5" />}
                   label="Eliminar"
-                  color="red"
-                  onClick={() => {
-                    if (confirm(`¿Eliminar el curso "${c.nombreCurso}"?`)) {
-                      adminDeleteCourse(c.id).then(load);
-                    }
-                  }}
+                  onConfirm={() => adminDeleteCourse(c.id)}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
                 />
               </div>
             </div>
@@ -1921,24 +1850,21 @@ function CoursesTab() {
         <EditCourseModal
           course={editing}
           onClose={() => setEditing(null)}
-          onSaved={load}
+          onSaved={() => {}}
         />
       )}
 
       {creating && (
         <AdminAddCourseModal
           onClose={() => setCreating(false)}
-          onCreated={() => {
-            setCreating(false);
-            load();
-          }}
+          onCreated={() => setCreating(false)}
         />
       )}
     </div>
   );
 }
 
-// ── Admin Direct Add Course Modal (all fields optional, no terms) ──
+// ── Admin Direct Add Course Modal ──
 
 function AdminAddCourseModal({
   onClose,
@@ -1982,7 +1908,8 @@ function AdminAddCourseModal({
     }
   };
 
-  const cls = 'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
+  const cls =
+    'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
 
   return (
     <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
@@ -1994,7 +1921,9 @@ function AdminAddCourseModal({
               <Plus className="w-5 h-5 text-blue-400" />
               Agregar Curso desde Admin
             </h3>
-            <p className="text-xs text-slate-400">Todos los campos son opcionales y no se solicitan términos ni condiciones.</p>
+            <p className="text-xs text-slate-400">
+              Todos los campos son opcionales y se sincroniza en la nube.
+            </p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-white/80 hover:bg-white/10">
             <X className="w-5 h-5" />
@@ -2002,24 +1931,53 @@ function AdminAddCourseModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {error && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">{error}</div>}
+          {error && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">
+              {error}
+            </div>
+          )}
 
           <Field label="Nombre del curso / taller (opcional)">
-            <input value={nombreCurso} onChange={(e) => setNombreCurso(e.target.value)} placeholder="Ej: Taller de Electricidad Domiciliaria" className={cls} />
+            <input
+              value={nombreCurso}
+              onChange={(e) => setNombreCurso(e.target.value)}
+              placeholder="Ej: Taller de Electricidad Domiciliaria"
+              className={cls}
+            />
           </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Instructor (opcional)">
-              <input value={instructor} onChange={(e) => setInstructor(e.target.value)} placeholder="Ej: Carlos Rossi" className={cls} />
+              <input
+                value={instructor}
+                onChange={(e) => setInstructor(e.target.value)}
+                placeholder="Ej: Carlos Rossi"
+                className={cls}
+              />
             </Field>
             <Field label="WhatsApp de contacto (opcional)">
-              <input value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="Ej: 5491155551234" className={cls} />
+              <input
+                value={whatsapp}
+                onChange={(e) => setWhatsapp(e.target.value)}
+                placeholder="Ej: 5491155551234"
+                className={cls}
+              />
             </Field>
             <Field label="Email de contacto (opcional)">
-              <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="instructor@ejemplo.com" className={cls} />
+              <input
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="instructor@ejemplo.com"
+                className={cls}
+              />
             </Field>
             <Field label="Duración (opcional)">
-              <input value={duracionHoras} onChange={(e) => setDuracionHoras(e.target.value)} placeholder="Ej: 8 horas (4 clases)" className={cls} />
+              <input
+                value={duracionHoras}
+                onChange={(e) => setDuracionHoras(e.target.value)}
+                placeholder="Ej: 8 horas (4 clases)"
+                className={cls}
+              />
             </Field>
             <Field label="Precio en ARS (opcional)">
               <input
@@ -2031,7 +1989,13 @@ function AdminAddCourseModal({
               />
             </Field>
             <Field label="Estado inicial">
-              <select value={estado} onChange={(e) => setEstado(e.target.value as 'Activo' | 'Pendiente' | 'Pausado')} className={cls}>
+              <select
+                value={estado}
+                onChange={(e) =>
+                  setEstado(e.target.value as 'Activo' | 'Pendiente' | 'Pausado')
+                }
+                className={cls}
+              >
                 <option value="Activo">Activo (Visible en cursos)</option>
                 <option value="Pendiente">Pendiente</option>
                 <option value="Pausado">Pausado</option>
@@ -2062,7 +2026,11 @@ function AdminAddCourseModal({
               disabled={saving}
               className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow transition-all flex items-center gap-1.5 disabled:opacity-60"
             >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {saving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
               Guardar Curso
             </button>
           </div>
@@ -2072,7 +2040,15 @@ function AdminAddCourseModal({
   );
 }
 
-function EditCourseModal({ course, onClose, onSaved }: { course: Course; onClose: () => void; onSaved: () => void }) {
+function EditCourseModal({
+  course,
+  onClose,
+  onSaved,
+}: {
+  course: Course;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const [form, setForm] = useState({
     nombreCurso: course.nombreCurso,
     instructor: course.instructor,
@@ -2093,13 +2069,14 @@ function EditCourseModal({ course, onClose, onSaved }: { course: Course; onClose
       onSaved();
       onClose();
     } catch {
-      // error
+      // handled by error boundary if critical
     } finally {
       setSaving(false);
     }
   };
 
-  const cls = 'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
+  const cls =
+    'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
 
   return (
     <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
@@ -2107,31 +2084,66 @@ function EditCourseModal({ course, onClose, onSaved }: { course: Course; onClose
       <div className="relative w-full max-w-lg bg-white rounded-2xl shadow-2xl p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-900">Editar Curso</h3>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-700">
+          <button
+            onClick={onClose}
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <Field label="Nombre del Curso">
-            <input value={form.nombreCurso} onChange={(e) => setForm({ ...form, nombreCurso: e.target.value })} className={cls} required />
+            <input
+              value={form.nombreCurso}
+              onChange={(e) => setForm({ ...form, nombreCurso: e.target.value })}
+              className={cls}
+              required
+            />
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Instructor">
-              <input value={form.instructor} onChange={(e) => setForm({ ...form, instructor: e.target.value })} className={cls} required />
+              <input
+                value={form.instructor}
+                onChange={(e) => setForm({ ...form, instructor: e.target.value })}
+                className={cls}
+                required
+              />
             </Field>
             <Field label="WhatsApp">
-              <input value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} className={cls} required />
+              <input
+                value={form.whatsapp}
+                onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
+                className={cls}
+                required
+              />
             </Field>
             <Field label="Precio ARS ($)">
-              <input type="number" value={form.precioARS} onChange={(e) => setForm({ ...form, precioARS: Number(e.target.value) })} className={cls} required />
+              <input
+                type="number"
+                value={form.precioARS}
+                onChange={(e) => setForm({ ...form, precioARS: Number(e.target.value) })}
+                className={cls}
+                required
+              />
             </Field>
             <Field label="Duración">
-              <input value={form.duracionHoras} onChange={(e) => setForm({ ...form, duracionHoras: e.target.value })} className={cls} required />
+              <input
+                value={form.duracionHoras}
+                onChange={(e) => setForm({ ...form, duracionHoras: e.target.value })}
+                className={cls}
+                required
+              />
             </Field>
           </div>
           <Field label="Descripción">
-            <textarea value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} rows={3} className={`${cls} resize-none`} required />
+            <textarea
+              value={form.descripcion}
+              onChange={(e) => setForm({ ...form, descripcion: e.target.value })}
+              rows={3}
+              className={`${cls} resize-none`}
+              required
+            />
           </Field>
 
           <button
@@ -2139,7 +2151,11 @@ function EditCourseModal({ course, onClose, onSaved }: { course: Course; onClose
             disabled={saving}
             className="w-full py-2.5 rounded-xl bg-blue-700 text-white text-xs font-bold hover:bg-blue-800 disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
           >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {saving ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
             Guardar cambios
           </button>
         </form>
@@ -2150,27 +2166,18 @@ function EditCourseModal({ course, onClose, onSaved }: { course: Course; onClose
 
 // ── Ads Tab ──
 
-function AdsTab() {
-  const [list, setList] = useState<AdminAd[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function AdsTab({
+  list,
+  loading,
+  error,
+}: {
+  list: AdminAd[];
+  loading: boolean;
+  error: string | null;
+}) {
   const [filter, setFilter] = useState('Todos');
   const [editing, setEditing] = useState<AdminAd | null>(null);
   const [creating, setCreating] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setList(await adminListAds());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
 
   const filtered = filter === 'Todos' ? list : list.filter((a) => a.estado === filter);
 
@@ -2188,8 +2195,12 @@ function AdsTab() {
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h2 className="text-lg font-bold text-slate-800">Publicidades y Anuncios ({list.length})</h2>
-          <p className="text-xs text-slate-500">Revisá banners, videos, links y autorizá o pausá anuncios comerciales.</p>
+          <h2 className="text-lg font-bold text-slate-800">
+            Publicidades y Anuncios ({list.length})
+          </h2>
+          <p className="text-xs text-slate-500">
+            Revisá banners, videos, links y autorizá o pausá anuncios comerciales en tiempo real.
+          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -2205,10 +2216,15 @@ function AdsTab() {
                 key={f}
                 onClick={() => setFilter(f)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                  filter === f ? 'bg-blue-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  filter === f
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
                 {f}
+                {f === 'Pendiente' && list.filter((x) => x.estado === 'Pendiente').length > 0
+                  ? ` (${list.filter((x) => x.estado === 'Pendiente').length})`
+                  : ''}
               </button>
             ))}
           </div>
@@ -2220,7 +2236,9 @@ function AdsTab() {
           <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
         </div>
       ) : error ? (
-        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">{error}</div>
+        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">
+          {error}
+        </div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-sm text-slate-400 bg-white rounded-xl border border-slate-200">
           No hay anuncios en este estado.
@@ -2228,11 +2246,18 @@ function AdsTab() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {filtered.map((ad) => (
-            <div key={ad.id} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden hover:border-slate-300 transition-all">
+            <div
+              key={ad.id}
+              className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden hover:border-slate-300 transition-all"
+            >
               <div className="flex items-start gap-3 p-4">
                 <div className="w-24 h-24 rounded-lg overflow-hidden flex-shrink-0 bg-slate-100 border border-slate-100">
                   {ad.imagen_path ? (
-                    <img src={ad.imagen_path} alt={ad.titulo} className="w-full h-full object-cover" />
+                    <img
+                      src={ad.imagen_path}
+                      alt={ad.titulo}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
                       <ImageIcon className="w-6 h-6 text-slate-300" />
@@ -2242,14 +2267,28 @@ function AdsTab() {
                 <div className="flex-1 min-w-0 space-y-1">
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900 truncate">{ad.titulo}</h3>
-                    <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold flex-shrink-0 ${estadoBadge(ad.estado)}`}>
+                    <span
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-bold flex-shrink-0 ${estadoBadge(
+                        ad.estado
+                      )}`}
+                    >
                       {ad.estado}
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 line-clamp-2">{ad.descripcion}</p>
-                  {ad.plan_nombre && <p className="text-[11px] text-blue-700 font-semibold">Plan: {ad.plan_nombre}</p>}
-                  {ad.link && <p className="text-[10px] text-slate-400 truncate">Link: {ad.link}</p>}
-                  {ad.link_video && <p className="text-[10px] text-purple-600 truncate">Video: {ad.link_video}</p>}
+                  {ad.plan_nombre && (
+                    <p className="text-[11px] text-blue-700 font-semibold">
+                      Plan: {ad.plan_nombre}
+                    </p>
+                  )}
+                  {ad.link && (
+                    <p className="text-[10px] text-slate-400 truncate">Link: {ad.link}</p>
+                  )}
+                  {ad.link_video && (
+                    <p className="text-[10px] text-purple-600 truncate">
+                      Video: {ad.link_video}
+                    </p>
+                  )}
                   <p className="text-[10px] text-slate-400">Clicks: {ad.clicks_contacto}</p>
                 </div>
               </div>
@@ -2259,7 +2298,7 @@ function AdsTab() {
                     icon={<CheckCircle2 className="w-3.5 h-3.5" />}
                     label="Activar"
                     color="green"
-                    onClick={() => adminSetAdEstado(ad.id, 'Activo').then(load)}
+                    onClick={() => adminSetAdEstado(ad.id, 'Activo')}
                   />
                 )}
                 {ad.estado !== 'Rechazado' && (
@@ -2267,7 +2306,7 @@ function AdsTab() {
                     icon={<XCircle className="w-3.5 h-3.5" />}
                     label="Rechazar"
                     color="red"
-                    onClick={() => adminSetAdEstado(ad.id, 'Rechazado').then(load)}
+                    onClick={() => adminSetAdEstado(ad.id, 'Rechazado')}
                   />
                 )}
                 {ad.estado === 'Activo' && (
@@ -2275,7 +2314,7 @@ function AdsTab() {
                     icon={<Pause className="w-3.5 h-3.5" />}
                     label="Pausar"
                     color="slate"
-                    onClick={() => adminSetAdEstado(ad.id, 'Pausado').then(load)}
+                    onClick={() => adminSetAdEstado(ad.id, 'Pausado')}
                   />
                 )}
                 {ad.imagen_path && (
@@ -2288,31 +2327,23 @@ function AdsTab() {
                     >
                       <Eye className="w-3.5 h-3.5" /> Ver imagen
                     </a>
-                    <button
-                      onClick={() => {
-                        if (confirm('¿Eliminar la imagen de este anuncio?')) {
-                          adminDeleteAdMedia(ad.id, 'imagen_path').then(load);
-                        }
-                      }}
+                    <ConfirmActionBtn
+                      icon={<Trash2 className="w-3.5 h-3.5" />}
+                      label="Borrar imagen"
+                      onConfirm={() => adminDeleteAdMedia(ad.id, 'imagen_path')}
                       className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
                       title="Eliminar banner publicitario"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> Borrar imagen
-                    </button>
+                    />
                   </>
                 )}
                 {ad.link_video && (
-                  <button
-                    onClick={() => {
-                      if (confirm('¿Eliminar el video de este anuncio?')) {
-                        adminDeleteAdMedia(ad.id, 'link_video').then(load);
-                      }
-                    }}
+                  <ConfirmActionBtn
+                    icon={<Trash2 className="w-3.5 h-3.5" />}
+                    label="Borrar video"
+                    onConfirm={() => adminDeleteAdMedia(ad.id, 'link_video')}
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200"
                     title="Eliminar link de video"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Borrar video
-                  </button>
+                  />
                 )}
                 <ActBtn
                   icon={<Edit3 className="w-3.5 h-3.5" />}
@@ -2320,13 +2351,11 @@ function AdsTab() {
                   color="slate"
                   onClick={() => setEditing(ad)}
                 />
-                <ActBtn
+                <ConfirmActionBtn
                   icon={<Trash2 className="w-3.5 h-3.5" />}
                   label="Eliminar"
-                  color="red"
-                  onClick={() => {
-                    if (confirm('¿Eliminar este anuncio?')) adminDeleteAd(ad.id).then(load);
-                  }}
+                  onConfirm={() => adminDeleteAd(ad.id)}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
                 />
               </div>
             </div>
@@ -2335,27 +2364,20 @@ function AdsTab() {
       )}
 
       {editing && (
-        <EditAdModal
-          ad={editing}
-          onClose={() => setEditing(null)}
-          onSaved={load}
-        />
+        <EditAdModal ad={editing} onClose={() => setEditing(null)} onSaved={() => {}} />
       )}
 
       {creating && (
         <AdminAddAdModal
           onClose={() => setCreating(false)}
-          onCreated={() => {
-            setCreating(false);
-            load();
-          }}
+          onCreated={() => setCreating(false)}
         />
       )}
     </div>
   );
 }
 
-// ── Admin Direct Add Ad Modal (all fields optional, no terms, no payments) ──
+// ── Admin Direct Add Ad Modal ──
 
 function AdminAddAdModal({
   onClose,
@@ -2397,7 +2419,8 @@ function AdminAddAdModal({
     }
   };
 
-  const cls = 'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
+  const cls =
+    'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
 
   return (
     <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
@@ -2409,7 +2432,9 @@ function AdminAddAdModal({
               <Plus className="w-5 h-5 text-blue-400" />
               Agregar Anuncio desde Admin
             </h3>
-            <p className="text-xs text-slate-400">Todos los campos son opcionales y no se solicitan términos ni cobros.</p>
+            <p className="text-xs text-slate-400">
+              Todos los campos son opcionales y se sincroniza en la nube.
+            </p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-white/80 hover:bg-white/10">
             <X className="w-5 h-5" />
@@ -2417,10 +2442,19 @@ function AdminAddAdModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {error && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">{error}</div>}
+          {error && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">
+              {error}
+            </div>
+          )}
 
           <Field label="Título del anuncio (opcional)">
-            <input value={titulo} onChange={(e) => setTitulo(e.target.value)} placeholder="Ej: Distribuidora Eléctrica Palermo" className={cls} />
+            <input
+              value={titulo}
+              onChange={(e) => setTitulo(e.target.value)}
+              placeholder="Ej: Distribuidora Eléctrica Palermo"
+              className={cls}
+            />
           </Field>
 
           <Field label="Descripción publicitaria (opcional)">
@@ -2435,7 +2469,11 @@ function AdminAddAdModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Plan publicitario (opcional)">
-              <select value={planNombre} onChange={(e) => setPlanNombre(e.target.value)} className={cls}>
+              <select
+                value={planNombre}
+                onChange={(e) => setPlanNombre(e.target.value)}
+                className={cls}
+              >
                 <option value="Plan Básico">Plan Básico (15 días)</option>
                 <option value="Plan Destacado">Plan Destacado (30 días)</option>
                 <option value="Plan Premium">Plan Premium (60 días)</option>
@@ -2443,23 +2481,45 @@ function AdminAddAdModal({
               </select>
             </Field>
             <Field label="Estado inicial">
-              <select value={estado} onChange={(e) => setEstado(e.target.value as 'Activo' | 'Pendiente' | 'Pausado')} className={cls}>
+              <select
+                value={estado}
+                onChange={(e) =>
+                  setEstado(e.target.value as 'Activo' | 'Pendiente' | 'Pausado')
+                }
+                className={cls}
+              >
                 <option value="Activo">Activo (Visible en banners)</option>
                 <option value="Pendiente">Pendiente</option>
                 <option value="Pausado">Pausado</option>
               </select>
             </Field>
             <Field label="Enlace de destino / web / WhatsApp (opcional)">
-              <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://miempresa.com o https://wa.me/..." className={cls} />
+              <input
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+                placeholder="https://miempresa.com o https://wa.me/..."
+                className={cls}
+              />
             </Field>
             <Field label="Link de Video (YouTube / Vimeo / etc.) (opcional)">
-              <input value={linkVideo} onChange={(e) => setLinkVideo(e.target.value)} placeholder="https://youtube.com/watch?v=..." className={cls} />
+              <input
+                value={linkVideo}
+                onChange={(e) => setLinkVideo(e.target.value)}
+                placeholder="https://youtube.com/watch?v=..."
+                className={cls}
+              />
             </Field>
           </div>
 
           <div className="border border-slate-200 bg-slate-50/70 rounded-xl p-4 space-y-3">
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wide">Banner / Imagen Publicitaria (Opcional)</h4>
-            <FileUpload label="Cargar banner o imagen" onChange={(b64) => setImagenPath(b64 || '')} required={false} />
+            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+              Banner / Imagen Publicitaria (Opcional)
+            </h4>
+            <FileUpload
+              label="Cargar banner o imagen"
+              onChange={(b64) => setImagenPath(b64 || '')}
+              required={false}
+            />
             <input
               type="url"
               value={imagenPath.startsWith('data:') ? '' : imagenPath}
@@ -2482,7 +2542,11 @@ function AdminAddAdModal({
               disabled={saving}
               className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow transition-all flex items-center gap-1.5 disabled:opacity-60"
             >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {saving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
               Guardar Anuncio
             </button>
           </div>
@@ -2492,7 +2556,15 @@ function AdminAddAdModal({
   );
 }
 
-function EditAdModal({ ad, onClose, onSaved }: { ad: AdminAd; onClose: () => void; onSaved: () => void }) {
+function EditAdModal({
+  ad,
+  onClose,
+  onSaved,
+}: {
+  ad: AdminAd;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const [form, setForm] = useState({
     titulo: ad.titulo,
     descripcion: ad.descripcion,
@@ -2511,13 +2583,14 @@ function EditAdModal({ ad, onClose, onSaved }: { ad: AdminAd; onClose: () => voi
       onSaved();
       onClose();
     } catch {
-      //
+      // handled
     } finally {
       setSaving(false);
     }
   };
 
-  const cls = 'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
+  const cls =
+    'w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40';
 
   return (
     <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
@@ -2525,21 +2598,39 @@ function EditAdModal({ ad, onClose, onSaved }: { ad: AdminAd; onClose: () => voi
       <div className="relative w-full max-w-lg bg-white rounded-2xl shadow-2xl p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-900">Editar Anuncio</h3>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-700">
+          <button
+            onClick={onClose}
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <Field label="Título">
-            <input value={form.titulo} onChange={(e) => setForm({ ...form, titulo: e.target.value })} className={cls} required />
+            <input
+              value={form.titulo}
+              onChange={(e) => setForm({ ...form, titulo: e.target.value })}
+              className={cls}
+              required
+            />
           </Field>
           <Field label="Descripción">
-            <textarea value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} rows={2} className={`${cls} resize-none`} required />
+            <textarea
+              value={form.descripcion}
+              onChange={(e) => setForm({ ...form, descripcion: e.target.value })}
+              rows={2}
+              className={`${cls} resize-none`}
+              required
+            />
           </Field>
           <Field label="URL de Imagen / Banner">
             <div className="flex gap-1.5">
-              <input value={form.imagen_path} onChange={(e) => setForm({ ...form, imagen_path: e.target.value })} className={cls} />
+              <input
+                value={form.imagen_path}
+                onChange={(e) => setForm({ ...form, imagen_path: e.target.value })}
+                className={cls}
+              />
               {form.imagen_path && (
                 <button
                   type="button"
@@ -2554,11 +2645,19 @@ function EditAdModal({ ad, onClose, onSaved }: { ad: AdminAd; onClose: () => voi
             </div>
           </Field>
           <Field label="Link de Destino / WhatsApp">
-            <input value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} className={cls} />
+            <input
+              value={form.link}
+              onChange={(e) => setForm({ ...form, link: e.target.value })}
+              className={cls}
+            />
           </Field>
           <Field label="Link de Video (YouTube/Vimeo)">
             <div className="flex gap-1.5">
-              <input value={form.link_video} onChange={(e) => setForm({ ...form, link_video: e.target.value })} className={cls} />
+              <input
+                value={form.link_video}
+                onChange={(e) => setForm({ ...form, link_video: e.target.value })}
+                className={cls}
+              />
               {form.link_video && (
                 <button
                   type="button"
@@ -2578,7 +2677,11 @@ function EditAdModal({ ad, onClose, onSaved }: { ad: AdminAd; onClose: () => voi
             disabled={saving}
             className="w-full py-2.5 rounded-xl bg-blue-700 text-white text-xs font-bold hover:bg-blue-800 disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
           >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {saving ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
             Guardar cambios
           </button>
         </form>
@@ -2589,12 +2692,15 @@ function EditAdModal({ ad, onClose, onSaved }: { ad: AdminAd; onClose: () => voi
 
 // ── Reviews Tab ──
 
-function ReviewsTab() {
-  const [list, setList] = useState<AdminReview[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  // Filters
+function ReviewsTab({
+  list,
+  loading,
+  error,
+}: {
+  list: AdminReview[];
+  loading: boolean;
+  error: string | null;
+}) {
   const [statusFilter, setStatusFilter] = useState('Todos');
   const [textFilter, setTextFilter] = useState('');
   const [clientFilter, setClientFilter] = useState('');
@@ -2602,21 +2708,6 @@ function ReviewsTab() {
   const [sentimentFilter, setSentimentFilter] = useState('Todos');
   const [dateFilter, setDateFilter] = useState('Todos');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setList(await adminListReviews());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cargar');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  // Unique professionals/courses for the dropdown
   const uniqueTargets = useMemo(() => {
     const map = new Map<string, string>();
     list.forEach((r) => {
@@ -2646,28 +2737,27 @@ function ReviewsTab() {
 
   const filtered = useMemo(() => {
     return list.filter((r) => {
-      // Status
       if (statusFilter !== 'Todos' && r.estado !== statusFilter) return false;
-      // Words in comment
       if (textFilter.trim()) {
         const q = textFilter.toLowerCase().trim();
         if (!(r.comment || '').toLowerCase().includes(q)) return false;
       }
-      // Reviewer / Client name
       if (clientFilter.trim()) {
         const q = clientFilter.toLowerCase().trim();
         if (!(r.client_name || '').toLowerCase().includes(q)) return false;
       }
-      // Target professional or course
       if (targetFilter !== 'Todos') {
-        if (r.professional_id !== targetFilter && r.professional_name !== targetFilter) return false;
+        if (r.professional_id !== targetFilter && r.professional_name !== targetFilter)
+          return false;
       }
-      // Sentiment / Stars
       if (sentimentFilter === 'Buenas' && r.rating < 4) return false;
       if (sentimentFilter === 'Regulares' && r.rating !== 3) return false;
       if (sentimentFilter === 'Malas' && r.rating > 2) return false;
-      if (['5', '4', '3', '2', '1'].includes(sentimentFilter) && r.rating !== Number(sentimentFilter)) return false;
-      // Date filter
+      if (
+        ['5', '4', '3', '2', '1'].includes(sentimentFilter) &&
+        r.rating !== Number(sentimentFilter)
+      )
+        return false;
       if (dateFilter !== 'Todos') {
         const days = (Date.now() - new Date(r.created_at).getTime()) / 86400000;
         if (dateFilter === '7d' && days > 7) return false;
@@ -2690,7 +2780,6 @@ function ReviewsTab() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h2 className="text-lg font-bold text-slate-800">
@@ -2716,7 +2805,6 @@ function ReviewsTab() {
         </div>
       </div>
 
-      {/* Filter Toolbar */}
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
         <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
           <Filter className="w-4 h-4 text-blue-600" />
@@ -2724,9 +2812,10 @@ function ReviewsTab() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-          {/* Words in comment */}
           <div>
-            <label className="block text-slate-600 font-semibold mb-1">Palabras en el comentario</label>
+            <label className="block text-slate-600 font-semibold mb-1">
+              Palabras en el comentario
+            </label>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -2739,9 +2828,10 @@ function ReviewsTab() {
             </div>
           </div>
 
-          {/* Reviewer / Client name */}
           <div>
-            <label className="block text-slate-600 font-semibold mb-1">Persona que lo escribió</label>
+            <label className="block text-slate-600 font-semibold mb-1">
+              Persona que lo escribió
+            </label>
             <div className="relative">
               <User className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -2754,9 +2844,10 @@ function ReviewsTab() {
             </div>
           </div>
 
-          {/* Professional or Course */}
           <div>
-            <label className="block text-slate-600 font-semibold mb-1">Profesional o Curso</label>
+            <label className="block text-slate-600 font-semibold mb-1">
+              Profesional o Curso
+            </label>
             <select
               value={targetFilter}
               onChange={(e) => setTargetFilter(e.target.value)}
@@ -2771,9 +2862,10 @@ function ReviewsTab() {
             </select>
           </div>
 
-          {/* Sentiment / Rating */}
           <div>
-            <label className="block text-slate-600 font-semibold mb-1">Calificación / Sentimiento</label>
+            <label className="block text-slate-600 font-semibold mb-1">
+              Calificación / Sentimiento
+            </label>
             <select
               value={sentimentFilter}
               onChange={(e) => setSentimentFilter(e.target.value)}
@@ -2791,7 +2883,6 @@ function ReviewsTab() {
             </select>
           </div>
 
-          {/* Date Range */}
           <div>
             <label className="block text-slate-600 font-semibold mb-1">Fecha</label>
             <select
@@ -2806,9 +2897,10 @@ function ReviewsTab() {
             </select>
           </div>
 
-          {/* Status buttons */}
           <div>
-            <label className="block text-slate-600 font-semibold mb-1">Estado de moderación</label>
+            <label className="block text-slate-600 font-semibold mb-1">
+              Estado de moderación
+            </label>
             <div className="flex gap-1 flex-wrap">
               {['Todos', 'Pendiente', 'Aprobado', 'Rechazado', 'Oculto'].map((f) => (
                 <button
@@ -2829,16 +2921,19 @@ function ReviewsTab() {
         </div>
       </div>
 
-      {/* Results */}
       {loading ? (
         <div className="flex items-center justify-center py-16">
           <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
         </div>
       ) : error ? (
-        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">{error}</div>
+        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">
+          {error}
+        </div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-sm text-slate-400 bg-white rounded-xl border border-slate-200 space-y-2">
-          <p className="font-semibold text-slate-600">No se encontraron opiniones con los filtros seleccionados.</p>
+          <p className="font-semibold text-slate-600">
+            No se encontraron opiniones con los filtros seleccionados.
+          </p>
           {hasActiveFilters && (
             <button
               onClick={resetFilters}
@@ -2851,7 +2946,9 @@ function ReviewsTab() {
       ) : (
         <div className="space-y-2">
           {filtered.map((r) => {
-            const isCourse = r.target_type === 'course' || (r.professional_id && r.professional_id.startsWith('course-'));
+            const isCourse =
+              r.target_type === 'course' ||
+              (r.professional_id && r.professional_id.startsWith('course-'));
             return (
               <div
                 key={r.id}
@@ -2864,13 +2961,19 @@ function ReviewsTab() {
                         <Star
                           key={i}
                           className={`w-3.5 h-3.5 ${
-                            i < r.rating ? 'fill-amber-400 text-amber-400' : 'fill-slate-200 text-slate-200'
+                            i < r.rating
+                              ? 'fill-amber-400 text-amber-400'
+                              : 'fill-slate-200 text-slate-200'
                           }`}
                         />
                       ))}
                     </div>
 
-                    <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${estadoBadge(r.estado)}`}>
+                    <span
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${estadoBadge(
+                        r.estado
+                      )}`}
+                    >
                       {r.estado}
                     </span>
 
@@ -2915,7 +3018,7 @@ function ReviewsTab() {
                       icon={<CheckCircle2 className="w-3.5 h-3.5" />}
                       label="Aprobar"
                       color="green"
-                      onClick={() => adminSetReviewEstado(r.id, 'Aprobado').then(load)}
+                      onClick={() => adminSetReviewEstado(r.id, 'Aprobado')}
                     />
                   )}
                   {r.estado !== 'Rechazado' && (
@@ -2923,7 +3026,7 @@ function ReviewsTab() {
                       icon={<XCircle className="w-3.5 h-3.5" />}
                       label="Rechazar"
                       color="red"
-                      onClick={() => adminSetReviewEstado(r.id, 'Rechazado').then(load)}
+                      onClick={() => adminSetReviewEstado(r.id, 'Rechazado')}
                     />
                   )}
                   {r.estado !== 'Oculto' && (
@@ -2931,18 +3034,14 @@ function ReviewsTab() {
                       icon={<Eye className="w-3.5 h-3.5" />}
                       label="Ocultar"
                       color="slate"
-                      onClick={() => adminSetReviewEstado(r.id, 'Oculto').then(load)}
+                      onClick={() => adminSetReviewEstado(r.id, 'Oculto')}
                     />
                   )}
-                  <ActBtn
+                  <ConfirmActionBtn
                     icon={<Trash2 className="w-3.5 h-3.5" />}
                     label="Eliminar"
-                    color="red"
-                    onClick={() => {
-                      if (confirm('¿Eliminar definitivamente este comentario?')) {
-                        adminDeleteReview(r.id).then(load);
-                      }
-                    }}
+                    onConfirm={() => adminDeleteReview(r.id)}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
                   />
                 </div>
               </div>

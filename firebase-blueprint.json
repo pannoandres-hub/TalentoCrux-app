@@ -1,0 +1,279 @@
+{
+  "entities": {
+    "Professional": {
+      "title": "Professional",
+      "description": "Public profile of an independent professional in CABA",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "profession": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["hogar", "tecnologia", "diseno", "salud", "cocina", "jardineria"] },
+        "neighborhood": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "whatsapp": { "type": "string", "maxLength": 25, "pattern": "^[0-9]{0,25}$" },
+        "description": { "type": "string", "maxLength": 1500 },
+        "photo_url": { "type": "string", "maxLength": 350000 },
+        "numero_matricula": { "type": "string", "maxLength": 80 },
+        "estado": { "type": "string", "enum": ["Pendiente", "Aprobado", "Rechazado", "Pausado"] },
+        "verificado": { "type": "boolean" },
+        "rating_avg": { "type": "number" },
+        "review_count": { "type": "number" },
+        "clicks_contacto": { "type": "number" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "profession",
+        "category",
+        "neighborhood",
+        "schedule",
+        "whatsapp",
+        "description",
+        "photo_url",
+        "numero_matricula",
+        "estado",
+        "verificado",
+        "rating_avg",
+        "review_count",
+        "clicks_contacto",
+        "created_at"
+      ]
+    },
+    "ProfessionalDoc": {
+      "title": "ProfessionalDoc",
+      "description": "Admin-only private identity and license verification documents",
+      "type": "object",
+      "properties": {
+        "dni_frente_path": { "type": "string", "maxLength": 320000 },
+        "dni_dorso_path": { "type": "string", "maxLength": 320000 },
+        "foto_matricula_path": { "type": "string", "maxLength": 320000 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dni_frente_path",
+        "dni_dorso_path",
+        "foto_matricula_path",
+        "created_at"
+      ]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Training course or workshop offered in CABA",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nombre_curso": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "instructor": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "whatsapp": { "type": "string", "maxLength": 25, "pattern": "^[0-9]{0,25}$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "descripcion": { "type": "string", "maxLength": 2000 },
+        "duracion_horas": { "type": "string", "maxLength": 60 },
+        "precio_ars": { "type": "number" },
+        "estado": { "type": "string", "enum": ["Pendiente", "Activo", "Pausado", "Rechazado"] },
+        "clicks_contacto": { "type": "number" },
+        "rating_avg": { "type": "number" },
+        "review_count": { "type": "number" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "nombre_curso",
+        "instructor",
+        "whatsapp",
+        "email",
+        "descripcion",
+        "duracion_horas",
+        "precio_ars",
+        "estado",
+        "clicks_contacto",
+        "rating_avg",
+        "review_count",
+        "created_at"
+      ]
+    },
+    "Ad": {
+      "title": "Ad",
+      "description": "Commercial banner or video advertisement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "titulo": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "descripcion": { "type": "string", "maxLength": 800 },
+        "link": { "type": "string", "maxLength": 500 },
+        "link_video": { "type": "string", "maxLength": 500 },
+        "imagen_path": { "type": "string", "maxLength": 350000 },
+        "plan_nombre": { "type": "string", "maxLength": 80 },
+        "estado": { "type": "string", "enum": ["Pendiente", "Activo", "Pausado", "Rechazado"] },
+        "clicks_contacto": { "type": "number" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "titulo",
+        "descripcion",
+        "link",
+        "link_video",
+        "imagen_path",
+        "plan_nombre",
+        "estado",
+        "clicks_contacto",
+        "created_at"
+      ]
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "Advertising pricing tier",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "precio_ars": { "type": "number" },
+        "descripcion": { "type": "string", "maxLength": 500 },
+        "duracion_dias": { "type": "number" },
+        "activo": { "type": "boolean" }
+      },
+      "required": ["id", "nombre", "precio_ars", "descripcion", "duracion_dias", "activo"]
+    },
+    "ContactLog": {
+      "title": "ContactLog",
+      "description": "Private log of client contact requests and rating code status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "target_type": { "type": "string", "enum": ["professional", "course"] },
+        "professional_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "professional_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "professional_profession": { "type": "string", "maxLength": 160 },
+        "professional_neighborhood": { "type": "string", "maxLength": 80 },
+        "client_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "client_phone": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "client_email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "rating_code": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^TC-[0-9]{4,8}$" },
+        "code_status": { "type": "string", "enum": ["activo", "usado"] },
+        "verified": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "target_type",
+        "professional_id",
+        "professional_name",
+        "professional_profession",
+        "professional_neighborhood",
+        "client_name",
+        "client_phone",
+        "client_email",
+        "rating_code",
+        "code_status",
+        "verified",
+        "created_at"
+      ]
+    },
+    "RatingCode": {
+      "title": "RatingCode",
+      "description": "Non-PII single-use rating code index for validating reviews across devices",
+      "type": "object",
+      "properties": {
+        "contact_log_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "target_type": { "type": "string", "enum": ["professional", "course"] },
+        "target_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "target_name": { "type": "string", "maxLength": 160 },
+        "target_profession": { "type": "string", "maxLength": 160 },
+        "client_name": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["activo", "usado"] },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "contact_log_id",
+        "target_type",
+        "target_id",
+        "target_name",
+        "target_profession",
+        "client_name",
+        "status",
+        "created_at"
+      ]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified review for a professional or course",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "target_type": { "type": "string", "enum": ["professional", "course"] },
+        "professional_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "professional_name": { "type": "string", "maxLength": 160 },
+        "contact_log_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "client_name": { "type": "string", "maxLength": 120 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 1200 },
+        "estado": { "type": "string", "enum": ["Pendiente", "Aprobado", "Rechazado", "Oculto"] },
+        "rating_code": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^TC-[0-9]{4,8}$" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "target_type",
+        "professional_id",
+        "professional_name",
+        "contact_log_id",
+        "client_name",
+        "rating",
+        "comment",
+        "estado",
+        "rating_code",
+        "created_at"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator account mapping",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "created_at"]
+    }
+  },
+  "firestore": {
+    "/professionals/{professionalId}": {
+      "schema": { "$ref": "#/entities/Professional" },
+      "description": "Publicly queryable approved professionals and admin-managed queue"
+    },
+    "/professional_docs/{professionalId}": {
+      "schema": { "$ref": "#/entities/ProfessionalDoc" },
+      "description": "Admin-only private DNI and license images isolated from public reads"
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Courses and workshops"
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/Ad" },
+      "description": "Commercial advertisements"
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "#/entities/Plan" },
+      "description": "Advertising pricing plans"
+    },
+    "/contact_logs/{contactLogId}": {
+      "schema": { "$ref": "#/entities/ContactLog" },
+      "description": "Private client contact PII logs accessible only by admin"
+    },
+    "/rating_codes/{codeId}": {
+      "schema": { "$ref": "#/entities/RatingCode" },
+      "description": "Single-use rating codes for cross-device review verification without PII"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Verified reviews linked to single-use rating codes"
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized administrator UIDs"
+    }
+  }
+}

@@ -1,5 +1,6 @@
-const MAX_DIMENSION = 800;
-const JPEG_QUALITY = 0.55;
+const MAX_DIMENSION = 720;
+const INITIAL_JPEG_QUALITY = 0.52;
+const MAX_BASE64_LENGTH = 260000;
 
 export function compressImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -31,7 +32,14 @@ export function compressImage(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+
+        let quality = INITIAL_JPEG_QUALITY;
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        while (dataUrl.length > MAX_BASE64_LENGTH && quality > 0.25) {
+          quality = Number((quality - 0.1).toFixed(2));
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+
         resolve(dataUrl);
       };
       img.onerror = () => reject(new Error('No se pudo cargar la imagen'));

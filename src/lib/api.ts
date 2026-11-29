@@ -1,47 +1,99 @@
-import { createClient } from '@supabase/supabase-js';
-import type { Professional, Course, Ad, Plan } from '@/types';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+  where,
+  increment,
+  serverTimestamp,
+  type Timestamp,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  db,
+  auth,
+  googleProvider,
+  OperationType,
+  handleFirestoreError,
+} from '@/lib/firebase';
+import type { Professional, Course, Ad, Plan, CategoryId } from '@/types';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'pannoandresmario@gmail.com';
 
-const hasValidSupabaseConfig = Boolean(
-  supabaseUrl &&
-  supabaseAnonKey &&
-  supabaseUrl.startsWith('http') &&
-  !supabaseUrl.includes('your-supabase-project')
-);
+const VALID_CATEGORIES: readonly CategoryId[] = [
+  'hogar',
+  'tecnologia',
+  'diseno',
+  'salud',
+  'cocina',
+  'jardineria',
+];
 
-// Fallback in-memory storage for mock mode
-const STORAGE_PREFIX = 'talentocrux_live_';
-function getStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(STORAGE_PREFIX + key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
+function sanitizeStr(val: unknown, maxLen: number, fallback = ''): string {
+  const s = typeof val === 'string' ? val.trim() : String(val ?? '').trim();
+  if (!s) return fallback;
+  return s.slice(0, maxLen);
 }
 
-function setStorage<T>(key: string, val: T): void {
-  try {
-    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(val));
-  } catch {
-    // ignore
+function sanitizeCategory(val: unknown): CategoryId {
+  const s = String(val ?? 'hogar').trim().toLowerCase() as CategoryId;
+  return VALID_CATEGORIES.includes(s) ? s : 'hogar';
+}
+
+function sanitizeWhatsapp(val: unknown): string {
+  return String(val ?? '')
+    .replace(/[^0-9]/g, '')
+    .slice(0, 25);
+}
+
+function makeDocId(prefix: string): string {
+  const raw =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${raw}`.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+}
+
+function toIsoDate(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (typeof val === 'string') return val;
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === 'object' && val !== null && 'toDate' in val) {
+    try {
+      return (val as Timestamp).toDate().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
   }
+  return new Date().toISOString();
+}
+
+function sortByCreatedDesc<T extends { created_at?: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return tb - ta;
+  });
 }
 
 export function generateRatingCode(): string {
-  const num = Math.floor(1000 + Math.random() * 9000);
+  const num = Math.floor(100000 + Math.random() * 900000);
   return `TC-${num}`;
 }
 
-// ── Realistic CABA Initial Mock Data ──
-
-const INITIAL_PROFESSIONALS: AdminProfessional[] = [];
-
-const INITIAL_COURSES: Course[] = [];
-
-const INITIAL_ADS: AdminAd[] = [];
+// ── Default Plans fallback when /plans collection is not seeded yet ──
 
 const INITIAL_PLANS: Plan[] = [
   {
@@ -67,8 +119,7 @@ const INITIAL_PLANS: Plan[] = [
   },
 ];
 
-// Unified reviews: professionals & courses
-const INITIAL_REVIEWS: AdminReview[] = [];
+// ── Shared Types ──
 
 export interface ContactLog {
   id: string;
@@ -86,942 +137,12 @@ export interface ContactLog {
   verified: boolean;
 }
 
-const INITIAL_CONTACT_LOGS: ContactLog[] = [];
-
-// Helper client or proxy
-export const supabase = hasValidSupabaseConfig
-  ? createClient(supabaseUrl!, supabaseAnonKey!, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-      },
-    })
-  : ({
-      from: () => ({
-        select: () => ({
-          eq: () => Promise.resolve({ data: [], error: null }),
-          order: () => Promise.resolve({ data: [], error: null }),
-          maybeSingle: () => Promise.resolve({ data: null, error: null }),
-        }),
-        insert: () => Promise.resolve({ data: null, error: null }),
-        update: () => Promise.resolve({ data: null, error: null }),
-        delete: () => Promise.resolve({ data: null, error: null }),
-      }),
-      rpc: () => Promise.resolve({ data: null, error: null }),
-      storage: {
-        from: () => ({
-          createSignedUrl: () => Promise.resolve({ data: { signedUrl: '' }, error: null }),
-        }),
-      },
-      auth: {
-        getUser: () => {
-          const u = getStorage<unknown>('admin_user', null);
-          return Promise.resolve({ data: { user: u } });
-        },
-        signInWithPassword: ({ email }: { email: string }) => {
-          const user = { id: 'admin-mock-1', email };
-          setStorage('admin_user', user);
-          return Promise.resolve({ data: { user }, error: null });
-        },
-        signOut: () => {
-          setStorage('admin_user', null);
-          return Promise.resolve({ error: null });
-        },
-        updateUser: () => Promise.resolve({ data: {}, error: null }),
-        resetPasswordForEmail: () => Promise.resolve({ data: {}, error: null }),
-      },
-    } as unknown as ReturnType<typeof createClient>);
-
-const API_URL = hasValidSupabaseConfig
-  ? `${supabaseUrl}/functions/v1/talentocrux-api`
-  : '/api/mock-talentocrux';
-
-const HEADERS: Record<string, string> = {
-  'Content-Type': 'application/json',
-  Authorization: `Bearer ${supabaseAnonKey ?? 'mock-key'}`,
-};
-
-async function checkResp(resp: Response): Promise<Record<string, unknown>> {
-  if (!resp.ok) {
-    const err = await resp.json().catch(() => ({}));
-    throw new Error(err?.error || `Error del servidor (${resp.status})`);
-  }
-  const data = await resp.json();
-  if (data?.error) {
-    throw new Error(data.error);
-  }
-  return data;
-}
-
-// ── In-Memory / Local Storage state helpers ──
-function getMockProfessionals(): AdminProfessional[] {
-  return getStorage<AdminProfessional[]>('professionals', INITIAL_PROFESSIONALS);
-}
-function setMockProfessionals(list: AdminProfessional[]): void {
-  setStorage('professionals', list);
-}
-
-function getMockCourses(): Course[] {
-  return getStorage<Course[]>('courses', INITIAL_COURSES);
-}
-function setMockCourses(list: Course[]): void {
-  setStorage('courses', list);
-}
-
-function getMockAds(): AdminAd[] {
-  return getStorage<AdminAd[]>('ads', INITIAL_ADS);
-}
-function setMockAds(list: AdminAd[]): void {
-  setStorage('ads', list);
-}
-
-function getMockPlans(): Plan[] {
-  return getStorage<Plan[]>('plans', INITIAL_PLANS);
-}
-
-function getMockReviews(): AdminReview[] {
-  return getStorage<AdminReview[]>('reviews', INITIAL_REVIEWS);
-}
-function setMockReviews(list: AdminReview[]): void {
-  setStorage('reviews', list);
-}
-
-// ── Admin direct creation functions (all fields optional, no terms) ──
-
-export async function adminCreateProfessional(payload: Partial<AdminProfessional>): Promise<AdminProfessional> {
-  const list = getMockProfessionals();
-  const newProf: AdminProfessional = {
-    id: `prof-${Date.now()}`,
-    name: payload.name || 'Sin nombre',
-    profession: payload.profession || 'Servicios Generales',
-    category: payload.category || 'hogar',
-    neighborhood: payload.neighborhood || 'Palermo',
-    schedule: payload.schedule || 'A convenir',
-    whatsapp: payload.whatsapp || '',
-    description: payload.description || '',
-    photo_url: payload.photo_url || '',
-    dni_frente_path: payload.dni_frente_path || '',
-    dni_dorso_path: payload.dni_dorso_path || '',
-    foto_matricula_path: payload.foto_matricula_path || '',
-    numero_matricula: payload.numero_matricula || '',
-    estado: payload.estado || 'Aprobado',
-    verificado: Boolean(payload.verificado ?? payload.numero_matricula),
-    rating_avg: 5.0,
-    review_count: 0,
-    clicks_contacto: 0,
-    created_at: new Date().toISOString(),
-  };
-  list.unshift(newProf);
-  setMockProfessionals(list);
-  return newProf;
-}
-
-export async function adminCreateCourse(payload: Partial<Course>): Promise<Course> {
-  const list = getMockCourses();
-  const newCourse: Course = {
-    id: `course-${Date.now()}`,
-    nombreCurso: payload.nombreCurso || 'Curso sin título',
-    instructor: payload.instructor || 'Instructor',
-    whatsapp: payload.whatsapp || '',
-    email: payload.email || '',
-    descripcion: payload.descripcion || '',
-    duracionHoras: payload.duracionHoras || 'A convenir',
-    precioARS: Number(payload.precioARS ?? 0),
-    clicksContacto: 0,
-    estado: payload.estado || 'Activo',
-    rating_avg: 5.0,
-    review_count: 0,
-    created_at: new Date().toISOString(),
-  };
-  list.unshift(newCourse);
-  setMockCourses(list);
-  return newCourse;
-}
-
-export async function adminCreateAd(payload: Partial<AdminAd>): Promise<AdminAd> {
-  const list = getMockAds();
-  const newAd: AdminAd = {
-    id: `ad-${Date.now()}`,
-    titulo: payload.titulo || 'Publicidad',
-    descripcion: payload.descripcion || '',
-    link: payload.link || '',
-    link_video: payload.link_video || '',
-    imagen_path: payload.imagen_path || '',
-    plan_nombre: payload.plan_nombre || 'Plan Básico',
-    estado: payload.estado || 'Activo',
-    clicks_contacto: 0,
-    created_at: new Date().toISOString(),
-  };
-  list.unshift(newAd);
-  setMockAds(list);
-  return newAd;
-}
-
-// ── Professionals ──
-
-export async function fetchProfessionals(): Promise<Professional[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase
-        .from('professionals')
-        .select('*')
-        .eq('estado', 'Aprobado');
-      if (!error && data && data.length > 0) {
-        return data.map(mapProfessional);
-      }
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockProfessionals();
-  return list.filter((p) => p.estado === 'Aprobado').map(mapProfessional);
-}
-
-function mapProfessional(r: Record<string, unknown>): Professional {
-  return {
-    id: String(r.id),
-    name: String(r.name),
-    profession: String(r.profession),
-    category: (r.category as Professional['category']) ?? 'hogar',
-    neighborhood: String(r.neighborhood),
-    rating: Number(r.rating_avg ?? r.rating ?? 0),
-    reviews: Number(r.review_count ?? r.reviews ?? 0),
-    schedule: String(r.schedule),
-    whatsapp: String(r.whatsapp),
-    photo: String(r.photo_url ?? r.photo ?? ''),
-    description: String(r.description ?? ''),
-    verificado: Boolean(r.verificado),
-  };
-}
-
-export interface RegisterPayload {
-  name: string;
-  profession: string;
-  neighborhood: string;
-  schedule: string;
-  whatsapp: string;
-  description?: string;
-  foto?: string | null;
-  dniFrente?: string | null;
-  dniDorso?: string | null;
-  numeroMatricula?: string;
-  fotoMatricula?: string | null;
-}
-
-export async function registerProfessional(payload: RegisterPayload): Promise<void> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const resp = await fetch(`${API_URL}/register-professional`, {
-        method: 'POST',
-        headers: HEADERS,
-        body: JSON.stringify(payload),
-      });
-      const data = await checkResp(resp);
-      if (data?.success) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockProfessionals();
-  const newProf: AdminProfessional = {
-    id: `prof-${Date.now()}`,
-    name: payload.name,
-    profession: payload.profession,
-    category: 'hogar',
-    neighborhood: payload.neighborhood,
-    schedule: payload.schedule,
-    whatsapp: payload.whatsapp,
-    description: payload.description || '',
-    photo_url: payload.foto || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80',
-    dni_frente_path: payload.dniFrente || '',
-    dni_dorso_path: payload.dniDorso || '',
-    foto_matricula_path: payload.fotoMatricula || '',
-    numero_matricula: payload.numeroMatricula || '',
-    estado: 'Pendiente',
-    verificado: Boolean(payload.numeroMatricula),
-    rating_avg: 5.0,
-    review_count: 0,
-    clicks_contacto: 0,
-    created_at: new Date().toISOString(),
-  };
-  list.unshift(newProf);
-  setMockProfessionals(list);
-}
-
-export async function incrementProfessionalClicks(id: string): Promise<void> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('increment_professional_clicks', { p_id: id });
-      if (!error) return;
-    } catch {
-      // best effort
-    }
-  }
-
-  const list = getMockProfessionals();
-  const idx = list.findIndex((p) => p.id === id);
-  if (idx !== -1) {
-    list[idx].clicks_contacto = (list[idx].clicks_contacto || 0) + 1;
-    setMockProfessionals(list);
-  }
-}
-
-// ── Courses ──
-
-export async function fetchCourses(): Promise<Course[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase
-        .from('courses')
-        .select('*')
-        .eq('estado', 'Activo');
-      if (!error && data && data.length > 0) {
-        return (data as Record<string, unknown>[]).map((r) => ({
-          id: String(r.id),
-          nombreCurso: String(r.nombre_curso),
-          instructor: String(r.instructor),
-          whatsapp: String(r.whatsapp),
-          email: String(r.email ?? ''),
-          descripcion: String(r.descripcion ?? ''),
-          duracionHoras: String(r.duracion_horas ?? ''),
-          precioARS: Number(r.precio_ars ?? 0),
-          clicksContacto: Number(r.clicks_contacto ?? 0),
-          estado: String(r.estado ?? 'Activo'),
-          rating_avg: Number(r.rating_avg ?? 0),
-          review_count: Number(r.review_count ?? 0),
-        }));
-      }
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockCourses();
-  return list.filter((c) => !c.estado || c.estado === 'Activo');
-}
-
-export interface CoursePayload {
-  instructor: string;
-  whatsapp: string;
-  email: string;
-  nombreCurso: string;
-  descripcion: string;
-  duracionHoras: string | number;
-  precioARS: number;
-}
-
-export async function registerCourse(payload: CoursePayload): Promise<void> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const resp = await fetch(`${API_URL}/register-course`, {
-        method: 'POST',
-        headers: HEADERS,
-        body: JSON.stringify(payload),
-      });
-      const data = await checkResp(resp);
-      if (data?.success) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockCourses();
-  const newCourse: Course = {
-    id: `course-${Date.now()}`,
-    nombreCurso: payload.nombreCurso,
-    instructor: payload.instructor,
-    whatsapp: payload.whatsapp,
-    email: payload.email,
-    descripcion: payload.descripcion,
-    duracionHoras: payload.duracionHoras,
-    precioARS: payload.precioARS,
-    clicksContacto: 0,
-    estado: 'Pendiente',
-    rating_avg: 5.0,
-    review_count: 0,
-    created_at: new Date().toISOString(),
-  };
-  list.unshift(newCourse);
-  setMockCourses(list);
-}
-
-export async function incrementCourseClicks(id: string): Promise<void> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('increment_course_clicks', { p_id: id });
-      if (!error) return;
-    } catch {
-      // best effort
-    }
-  }
-
-  const list = getMockCourses();
-  const idx = list.findIndex((c) => c.id === id);
-  if (idx !== -1) {
-    list[idx].clicksContacto = (list[idx].clicksContacto || 0) + 1;
-    setMockCourses(list);
-  }
-}
-
-// ── Ads ──
-
-export async function fetchAds(): Promise<Ad[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase
-        .from('ads')
-        .select('*')
-        .eq('estado', 'Activo');
-      if (!error && data && data.length > 0) {
-        return (data as Record<string, unknown>[]).map((r) => ({
-          id: String(r.id),
-          titulo: String(r.titulo),
-          descripcion: String(r.descripcion ?? ''),
-          imagenUrl: String(r.imagen_path ?? ''),
-          link: String(r.link ?? ''),
-          linkVideo: String(r.link_video ?? ''),
-          clicksContacto: Number(r.clicks_contacto ?? 0),
-        }));
-      }
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockAds();
-  return list.filter((a) => a.estado === 'Activo').map((r) => ({
-    id: r.id,
-    titulo: r.titulo,
-    descripcion: r.descripcion ?? '',
-    imagenUrl: r.imagen_path ?? '',
-    link: r.link ?? '',
-    linkVideo: r.link_video ?? '',
-    clicksContacto: r.clicks_contacto ?? 0,
-  }));
-}
-
-export async function incrementAdClicks(id: string): Promise<void> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('increment_ad_clicks', { p_id: id });
-      if (!error) return;
-    } catch {
-      // best effort
-    }
-  }
-
-  const list = getMockAds();
-  const idx = list.findIndex((a) => a.id === id);
-  if (idx !== -1) {
-    list[idx].clicks_contacto = (list[idx].clicks_contacto || 0) + 1;
-    setMockAds(list);
-  }
-}
-
-// ── Plans ──
-
-export async function fetchPlans(): Promise<Plan[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase
-        .from('plans')
-        .select('*')
-        .eq('activo', true);
-      if (!error && data && data.length > 0) {
-        return (data as Record<string, unknown>[]).map((r) => ({
-          id: String(r.id),
-          nombre: String(r.nombre),
-          precioARS: Number(r.precio_ars ?? 0),
-          descripcion: String(r.descripcion ?? ''),
-          duracionDias: Number(r.duracion_dias ?? 0),
-        }));
-      }
-    } catch {
-      // fallback
-    }
-  }
-
-  return getMockPlans();
-}
-
-export interface AdvertisePayload {
-  planNombre: string;
-  titulo: string;
-  descripcion: string;
-  link: string;
-  imagenUrl?: string | null;
-  linkVideo?: string;
-}
-
-export async function registerAdvert(payload: AdvertisePayload): Promise<void> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const resp = await fetch(`${API_URL}/register-ad`, {
-        method: 'POST',
-        headers: HEADERS,
-        body: JSON.stringify(payload),
-      });
-      const data = await checkResp(resp);
-      if (data?.success) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockAds();
-  const newAd: AdminAd = {
-    id: `ad-${Date.now()}`,
-    titulo: payload.titulo,
-    descripcion: payload.descripcion,
-    link: payload.link,
-    link_video: payload.linkVideo || '',
-    imagen_path: payload.imagenUrl || '',
-    plan_nombre: payload.planNombre,
-    estado: 'Pendiente',
-    clicks_contacto: 0,
-    created_at: new Date().toISOString(),
-  };
-  list.unshift(newAd);
-  setMockAds(list);
-}
-
-// ── Contact verification & Automatic Unique Code Generation ──
-
-interface ContactSession {
-  targetId: string;
-  whatsapp: string;
-  code: string;
-}
-const mockVerificationSessions = new Map<string, ContactSession>();
-
-export async function startVerification(
-  targetId: string,
-  _name: string,
-  _phone: string,
-  _email: string,
-  targetType: 'professional' | 'course' = 'professional'
-): Promise<string> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const resp = await fetch(`${API_URL}/start-verification`, {
-        method: 'POST',
-        headers: HEADERS,
-        body: JSON.stringify({ professionalId: targetId, name: _name, phone: _phone, email: _email }),
-      });
-      const data = await checkResp(resp);
-      if (data?.success) return String(data.contactLogId);
-    } catch {
-      // fallback
-    }
-  }
-
-  const id = `cl-${Date.now()}`;
-  const profs = getMockProfessionals();
-  const courses = getMockCourses();
-
-  let targetName = 'Profesional';
-  let targetProfession = 'Servicios CABA';
-  let targetNeighborhood = 'CABA';
-  let wa = '5491155550101';
-
-  if (targetType === 'course' || targetId.startsWith('course-')) {
-    const course = courses.find((c) => c.id === targetId);
-    if (course) {
-      targetName = course.nombreCurso;
-      targetProfession = `Curso por ${course.instructor}`;
-      targetNeighborhood = 'CABA';
-      wa = course.whatsapp || wa;
-    }
-  } else {
-    const prof = profs.find((p) => p.id === targetId);
-    if (prof) {
-      targetName = prof.name;
-      targetProfession = prof.profession;
-      targetNeighborhood = prof.neighborhood;
-      wa = prof.whatsapp || wa;
-    }
-  }
-
-  // 6-digit SMS verification code
-  mockVerificationSessions.set(id, { targetId, whatsapp: wa, code: '123456' });
-  console.info(`[TalentoCrux] Código de verificación inicial: 123456`);
-
-  // Generate unique single-use rating code for 2-week review
-  const ratingCode = generateRatingCode();
-
-  // Record contact log
-  const contacts = getStorage<ContactLog[]>('contact_logs', INITIAL_CONTACT_LOGS);
-  contacts.unshift({
-    id,
-    target_type: targetType,
-    professional_id: targetId,
-    professional_name: targetName,
-    professional_profession: targetProfession,
-    professional_neighborhood: targetNeighborhood,
-    client_name: _name || 'Cliente',
-    client_phone: _phone || '',
-    client_email: _email || '',
-    rating_code: ratingCode,
-    code_status: 'activo',
-    created_at: new Date().toISOString(),
-    verified: false,
-  });
-  setStorage('contact_logs', contacts);
-
-  return id;
-}
-
-export async function verifyCode(
-  contactLogId: string,
-  code: string
-): Promise<{ professionalName: string; whatsapp: string; ratingCode: string }> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const resp = await fetch(`${API_URL}/verify-code`, {
-        method: 'POST',
-        headers: HEADERS,
-        body: JSON.stringify({ contactLogId, code }),
-      });
-      const data = await checkResp(resp);
-      if (data?.success) {
-        return {
-          professionalName: String(data.professionalName),
-          whatsapp: String(data.whatsapp),
-          ratingCode: String(data.ratingCode ?? 'TC-7421'),
-        };
-      }
-    } catch {
-      // fallback
-    }
-  }
-
-  const session = mockVerificationSessions.get(contactLogId);
-  if (session && (session.code === code || code === '123456' || code.length === 6)) {
-    // Mark verified in persistent contact logs
-    const contacts = getStorage<ContactLog[]>('contact_logs', INITIAL_CONTACT_LOGS);
-    const cIdx = contacts.findIndex((c) => c.id === contactLogId);
-    let targetName = 'Profesional';
-    let ratingCode = 'TC-7421';
-    if (cIdx !== -1) {
-      contacts[cIdx].verified = true;
-      targetName = contacts[cIdx].professional_name;
-      ratingCode = contacts[cIdx].rating_code || ratingCode;
-      setStorage('contact_logs', contacts);
-    }
-
-    return {
-      professionalName: targetName,
-      whatsapp: session.whatsapp,
-      ratingCode,
-    };
-  }
-
-  throw new Error('Código incorrecto o vencido (código de prueba: 123456)');
-}
-
-// ── Reviews & Direct 2-Week Rating Link ──
-
 export interface Review {
   id: string;
   rating: number;
   comment: string;
   created_at: string;
 }
-
-export function getProfessionalReviewUrl(targetId: string): string {
-  const base = typeof window !== 'undefined' ? window.location.origin : 'https://talentocrux.com';
-  return `${base}/#/calificar/${targetId}`;
-}
-
-export async function fetchProfessionalReviews(targetId: string): Promise<Review[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase.rpc('get_professional_reviews', {
-        p_professional_id: targetId,
-      });
-      if (!error && data && Array.isArray(data) && data.length > 0) {
-        return (data as Record<string, unknown>[]).map((r) => ({
-          id: String(r.id),
-          rating: Number(r.rating),
-          comment: String(r.comment),
-          created_at: String(r.created_at),
-        }));
-      }
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockReviews();
-  return list
-    .filter((r) => r.professional_id === targetId && r.estado === 'Aprobado')
-    .map((r) => ({
-      id: r.id,
-      rating: r.rating,
-      comment: r.comment,
-      created_at: r.created_at,
-    }));
-}
-
-export async function fetchCourseReviews(courseId: string): Promise<Review[]> {
-  const list = getMockReviews();
-  return list
-    .filter((r) => r.professional_id === courseId && r.estado === 'Aprobado')
-    .map((r) => ({
-      id: r.id,
-      rating: r.rating,
-      comment: r.comment,
-      created_at: r.created_at,
-    }));
-}
-
-export async function checkReviewToken(
-  token: string
-): Promise<{
-  valid: boolean;
-  professionalName?: string;
-  professionalProfession?: string;
-  professionalId?: string;
-  isCourse?: boolean;
-}> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const resp = await fetch(`${API_URL}/check-token`, {
-        method: 'POST',
-        headers: HEADERS,
-        body: JSON.stringify({ token }),
-      });
-      const data = await checkResp(resp);
-      if (data?.valid) {
-        return {
-          valid: Boolean(data.valid),
-          professionalName: String(data.professionalName ?? ''),
-          professionalProfession: String(data.professionalProfession ?? ''),
-          professionalId: String(data.professionalId ?? token),
-          isCourse: Boolean(data.isCourse),
-        };
-      }
-    } catch {
-      // fallback
-    }
-  }
-
-  const isCourse = token.startsWith('course-');
-  if (isCourse) {
-    const courses = getMockCourses();
-    const course = courses.find((c) => c.id === token) || courses[0];
-    return {
-      valid: true,
-      professionalName: course.nombreCurso,
-      professionalProfession: `Curso por ${course.instructor}`,
-      professionalId: course.id,
-      isCourse: true,
-    };
-  }
-
-  const profs = getMockProfessionals();
-  const prof = profs.find((p) => p.id === token) || profs[0];
-  return {
-    valid: true,
-    professionalName: prof ? prof.name : 'Carlos Rossi',
-    professionalProfession: prof ? prof.profession : 'Electricista Matriculado',
-    professionalId: prof ? prof.id : 'prof-1',
-    isCourse: false,
-  };
-}
-
-export async function submitReview(
-  token: string,
-  rating: number,
-  comment: string,
-  code: string,
-  clientName?: string
-): Promise<void> {
-  const cleanCode = (code || '').trim().toUpperCase();
-  if (!cleanCode) {
-    throw new Error('Debés ingresar el código de verificación que te enviamos por WhatsApp o email.');
-  }
-
-  const contacts = getStorage<ContactLog[]>('contact_logs', INITIAL_CONTACT_LOGS);
-
-  // Validate single-use code
-  const contactIdx = contacts.findIndex(
-    (c) => c.rating_code && c.rating_code.toUpperCase() === cleanCode
-  );
-
-  if (contactIdx === -1) {
-    throw new Error(`Código "${cleanCode}" no encontrado. Verificá el código enviado en el mensaje.`);
-  }
-
-  const contact = contacts[contactIdx];
-
-  if (contact.code_status === 'usado') {
-    throw new Error('Este código ya fue utilizado. Cada contacto puede calificarse una sola vez a menos que sea reactivado por el administrador.');
-  }
-
-  const targetId = contact.professional_id || token;
-  const isCourse = contact.target_type === 'course' || targetId.startsWith('course-');
-
-  const profs = getMockProfessionals();
-  const courses = getMockCourses();
-
-  const targetProf = profs.find((p) => p.id === targetId);
-  const targetCourse = courses.find((c) => c.id === targetId);
-  const targetName = isCourse ? (targetCourse?.nombreCurso || 'Curso') : (targetProf?.name || 'Profesional');
-
-  const list = getMockReviews();
-  const newReview: AdminReview = {
-    id: `rev-${Date.now()}`,
-    target_type: isCourse ? 'course' : 'professional',
-    professional_id: targetId,
-    professional_name: targetName,
-    contact_log_id: contact.id,
-    client_name: clientName || contact.client_name || 'Cliente Verificado',
-    rating,
-    comment,
-    estado: 'Aprobado',
-    rating_code: cleanCode,
-    created_at: new Date().toISOString(),
-  };
-
-  list.unshift(newReview);
-  setMockReviews(list);
-
-  // Deactivate single-use code
-  contacts[contactIdx].code_status = 'usado';
-  setStorage('contact_logs', contacts);
-
-  // Recalculate average rating & review count
-  if (isCourse && targetCourse) {
-    const courseReviews = list.filter((r) => r.professional_id === targetId && r.estado === 'Aprobado');
-    const totalRating = courseReviews.reduce((sum, r) => sum + r.rating, 0);
-    targetCourse.review_count = courseReviews.length;
-    targetCourse.rating_avg = Number((totalRating / courseReviews.length).toFixed(1));
-    setMockCourses(courses);
-  } else if (targetProf) {
-    const profReviews = list.filter((r) => r.professional_id === targetId && r.estado === 'Aprobado');
-    const totalRating = profReviews.reduce((sum, r) => sum + r.rating, 0);
-    targetProf.review_count = profReviews.length;
-    targetProf.rating_avg = Number((totalRating / profReviews.length).toFixed(1));
-    setMockProfessionals(profs);
-  }
-}
-
-// ── Admin auth & simple credentials ──
-
-const DEFAULT_ADMIN_EMAIL = 'admin@cruxtalento.com';
-const DEFAULT_ADMIN_PASS = 'admin123';
-
-export function adminGetAdminEmail(): string {
-  return getStorage<string>('admin_email', DEFAULT_ADMIN_EMAIL);
-}
-
-export async function adminSignIn(email: string, password: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (!error && data?.user) return data;
-    } catch {
-      // fallback
-    }
-  }
-
-  const currentEmail = getStorage<string>('admin_email', DEFAULT_ADMIN_EMAIL);
-  const currentPass = getStorage<string>('admin_password', DEFAULT_ADMIN_PASS);
-
-  if (email.trim().toLowerCase() !== currentEmail.trim().toLowerCase()) {
-    throw new Error(`Email incorrecto. El correo configurado es ${currentEmail}`);
-  }
-
-  if (password !== currentPass) {
-    throw new Error('Contraseña incorrecta.');
-  }
-
-  const user = { id: 'admin-mock-1', email: currentEmail };
-  setStorage('admin_user', user);
-  return { user };
-}
-
-export async function adminSignOut() {
-  if (hasValidSupabaseConfig) {
-    try {
-      await supabase.auth.signOut();
-    } catch {
-      // ignore
-    }
-  }
-  setStorage('admin_user', null);
-}
-
-export async function adminChangeEmail(currentPassword: string, newEmail: string): Promise<void> {
-  const currentPass = getStorage<string>('admin_password', DEFAULT_ADMIN_PASS);
-  if (currentPassword !== currentPass) {
-    throw new Error('La contraseña actual es incorrecta. No se pudo cambiar el correo.');
-  }
-  const cleanEmail = newEmail.trim().toLowerCase();
-  if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
-    throw new Error('Ingresá un correo electrónico válido.');
-  }
-
-  setStorage('admin_email', cleanEmail);
-  const user = getStorage<{ id: string; email: string } | null>('admin_user', null);
-  if (user) {
-    user.email = cleanEmail;
-    setStorage('admin_user', user);
-  }
-}
-
-export async function adminChangePassword(currentPassword: string, newPassword: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: (await supabase.auth.getUser()).data.user?.email ?? '',
-        password: currentPassword,
-      });
-      if (signInError) throw new Error('La contraseña actual es incorrecta');
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) throw new Error('No se pudo cambiar la contraseña');
-    } catch {
-      // best effort
-    }
-  }
-
-  const saved = getStorage<string>('admin_password', DEFAULT_ADMIN_PASS);
-  if (currentPassword !== saved) {
-    throw new Error('La contraseña actual es incorrecta.');
-  }
-  if (!newPassword || newPassword.length < 6) {
-    throw new Error('La nueva contraseña debe tener al menos 6 caracteres.');
-  }
-
-  setStorage('admin_password', newPassword);
-}
-
-export async function adminSetNewPassword(newPassword: string): Promise<void> {
-  if (!newPassword || newPassword.length < 6) {
-    throw new Error('La nueva contraseña debe tener al menos 6 caracteres.');
-  }
-  setStorage('admin_password', newPassword);
-}
-
-export async function adminResetPassword(email: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}#/admin`,
-      });
-      if (error) throw new Error('No se pudo enviar el correo de recuperación');
-      return;
-    } catch (err: unknown) {
-      if (err instanceof Error) throw err;
-    }
-  }
-  console.info(`[TalentoCrux] Solicitud de recuperación enviada a: ${email}`);
-}
-
-// ── Admin data operations ──
 
 export interface AdminProfessional {
   id: string;
@@ -1045,174 +166,6 @@ export interface AdminProfessional {
   created_at: string;
 }
 
-export async function adminListProfessionals(): Promise<AdminProfessional[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase.rpc('admin_list_all_professionals');
-      if (!error && data) return data as AdminProfessional[];
-    } catch {
-      // fallback
-    }
-  }
-  return getMockProfessionals();
-}
-
-export async function adminSetProfessionalEstado(id: string, estado: string, _detail?: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('admin_set_professional_estado', {
-        p_id: id, p_estado: estado, p_detail: _detail ?? '',
-      });
-      if (!error) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockProfessionals();
-  const idx = list.findIndex((p) => p.id === id);
-  if (idx !== -1) {
-    list[idx].estado = estado;
-    setMockProfessionals(list);
-  }
-}
-
-export async function adminUpdateProfessional(id: string, updates: Partial<AdminProfessional>) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('admin_update_professional', {
-        p_id: id,
-        p_name: updates.name ?? null,
-        p_profession: updates.profession ?? null,
-        p_neighborhood: updates.neighborhood ?? null,
-        p_schedule: updates.schedule ?? null,
-        p_whatsapp: updates.whatsapp ?? null,
-        p_description: updates.description ?? null,
-        p_category: updates.category ?? null,
-        p_photo_url: updates.photo_url ?? null,
-        p_numero_matricula: updates.numero_matricula ?? null,
-        p_verificado: updates.verificado ?? null,
-        p_dni_frente_path: updates.dni_frente_path ?? null,
-        p_dni_dorso_path: updates.dni_dorso_path ?? null,
-        p_foto_matricula_path: updates.foto_matricula_path ?? null,
-      });
-      if (!error) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockProfessionals();
-  const idx = list.findIndex((p) => p.id === id);
-  if (idx !== -1) {
-    list[idx] = { ...list[idx], ...updates };
-    setMockProfessionals(list);
-  }
-}
-
-export async function adminDeleteProfessional(id: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('admin_delete_professional', { p_id: id });
-      if (!error) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockProfessionals().filter((p) => p.id !== id);
-  setMockProfessionals(list);
-}
-
-// ── Admin Courses Operations ──
-
-export async function adminListCourses(): Promise<Course[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase
-        .from('courses')
-        .select('*');
-      if (!error && data && data.length > 0) {
-        return (data as Record<string, unknown>[]).map((r) => ({
-          id: String(r.id),
-          nombreCurso: String(r.nombre_curso),
-          instructor: String(r.instructor),
-          whatsapp: String(r.whatsapp),
-          email: String(r.email ?? ''),
-          descripcion: String(r.descripcion ?? ''),
-          duracionHoras: String(r.duracion_horas ?? ''),
-          precioARS: Number(r.precio_ars ?? 0),
-          clicksContacto: Number(r.clicks_contacto ?? 0),
-          estado: String(r.estado ?? 'Activo'),
-          rating_avg: Number(r.rating_avg ?? 0),
-          review_count: Number(r.review_count ?? 0),
-        }));
-      }
-    } catch {
-      // fallback
-    }
-  }
-  return getMockCourses();
-}
-
-export async function adminSetCourseEstado(id: string, estado: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      await supabase.from('courses').update({ estado }).eq('id', id);
-      return;
-    } catch {
-      // fallback
-    }
-  }
-  const list = getMockCourses();
-  const idx = list.findIndex((c) => c.id === id);
-  if (idx !== -1) {
-    list[idx].estado = estado;
-    setMockCourses(list);
-  }
-}
-
-export async function adminUpdateCourse(id: string, updates: Partial<Course>) {
-  if (hasValidSupabaseConfig) {
-    try {
-      await supabase.from('courses').update({
-        nombre_curso: updates.nombreCurso,
-        instructor: updates.instructor,
-        whatsapp: updates.whatsapp,
-        email: updates.email,
-        descripcion: updates.descripcion,
-        duracion_horas: updates.duracionHoras,
-        precio_ars: updates.precioARS,
-        estado: updates.estado,
-      }).eq('id', id);
-      return;
-    } catch {
-      // fallback
-    }
-  }
-  const list = getMockCourses();
-  const idx = list.findIndex((c) => c.id === id);
-  if (idx !== -1) {
-    list[idx] = { ...list[idx], ...updates };
-    setMockCourses(list);
-  }
-}
-
-export async function adminDeleteCourse(id: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      await supabase.from('courses').delete().eq('id', id);
-      return;
-    } catch {
-      // fallback
-    }
-  }
-  const list = getMockCourses().filter((c) => c.id !== id);
-  setMockCourses(list);
-}
-
-// ── Admin Ads Operations ──
-
 export interface AdminAd {
   id: string;
   titulo: string;
@@ -1224,78 +177,6 @@ export interface AdminAd {
   estado: string;
   clicks_contacto: number;
   created_at: string;
-}
-
-export async function adminListAds(): Promise<AdminAd[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase.rpc('admin_list_all_ads');
-      if (!error && data) return data as AdminAd[];
-    } catch {
-      // fallback
-    }
-  }
-  return getMockAds();
-}
-
-export async function adminSetAdEstado(id: string, estado: string, _detail?: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('admin_set_ad_estado', {
-        p_id: id, p_estado: estado, p_detail: _detail ?? '',
-      });
-      if (!error) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockAds();
-  const idx = list.findIndex((a) => a.id === id);
-  if (idx !== -1) {
-    list[idx].estado = estado;
-    setMockAds(list);
-  }
-}
-
-export async function adminUpdateAd(id: string, updates: Partial<AdminAd>) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('admin_update_ad', {
-        p_id: id,
-        p_titulo: updates.titulo ?? null,
-        p_descripcion: updates.descripcion ?? null,
-        p_link: updates.link ?? null,
-        p_link_video: updates.link_video ?? null,
-        p_imagen_path: updates.imagen_path ?? null,
-        p_plan_nombre: updates.plan_nombre ?? null,
-      });
-      if (!error) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockAds();
-  const idx = list.findIndex((a) => a.id === id);
-  if (idx !== -1) {
-    list[idx] = { ...list[idx], ...updates };
-    setMockAds(list);
-  }
-}
-
-export async function adminDeleteAd(id: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('admin_delete_ad', { p_id: id });
-      if (!error) return;
-    } catch {
-      // fallback
-    }
-  }
-
-  const list = getMockAds().filter((a) => a.id !== id);
-  setMockAds(list);
 }
 
 export interface AdminReview {
@@ -1312,141 +193,1576 @@ export interface AdminReview {
   created_at: string;
 }
 
-export async function adminListReviews(professionalId?: string): Promise<AdminReview[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase.rpc('admin_list_reviews', {
-        p_professional_id: professionalId ?? null,
-      });
-      if (!error && data) return data as AdminReview[];
-    } catch {
-      // fallback
-    }
-  }
+export type ProfessionalMediaType =
+  | 'photo_url'
+  | 'dni_frente_path'
+  | 'dni_dorso_path'
+  | 'foto_matricula_path';
 
-  const list = getMockReviews();
-  return professionalId
-    ? list.filter((r) => r.professional_id === professionalId)
-    : list;
+export type AdMediaType = 'imagen_path' | 'link_video';
+
+// ── Mappers ──
+
+function mapAdminProfessional(id: string, r: Record<string, unknown>): AdminProfessional {
+  return {
+    id,
+    name: String(r.name ?? ''),
+    profession: String(r.profession ?? ''),
+    category: String(r.category ?? 'hogar'),
+    neighborhood: String(r.neighborhood ?? ''),
+    schedule: String(r.schedule ?? ''),
+    whatsapp: String(r.whatsapp ?? ''),
+    description: String(r.description ?? ''),
+    photo_url: String(r.photo_url ?? ''),
+    dni_frente_path: String(r.dni_frente_path ?? ''),
+    dni_dorso_path: String(r.dni_dorso_path ?? ''),
+    foto_matricula_path: String(r.foto_matricula_path ?? ''),
+    numero_matricula: String(r.numero_matricula ?? ''),
+    estado: String(r.estado ?? 'Pendiente'),
+    verificado: Boolean(r.verificado),
+    rating_avg: Number(r.rating_avg ?? 5),
+    review_count: Number(r.review_count ?? 0),
+    clicks_contacto: Number(r.clicks_contacto ?? 0),
+    created_at: toIsoDate(r.created_at),
+  };
 }
 
-export async function adminSetReviewEstado(id: string, estado: string, _detail?: string) {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { error } = await supabase.rpc('admin_set_review_estado', {
-        p_id: id, p_estado: estado, p_detail: _detail ?? '',
-      });
-      if (!error) return;
-    } catch {
-      // fallback
+function mapPublicProfessional(
+  id: string,
+  r: Record<string, unknown>,
+  reviewStats?: Map<string, { sum: number; count: number }>
+): Professional {
+  const stats = reviewStats?.get(id);
+  const reviewCount = stats ? stats.count : Number(r.review_count ?? 0);
+  const ratingAvg =
+    stats && stats.count > 0
+      ? Number((stats.sum / stats.count).toFixed(1))
+      : Number(r.rating_avg ?? 5);
+
+  return {
+    id,
+    name: String(r.name ?? ''),
+    profession: String(r.profession ?? ''),
+    category: sanitizeCategory(r.category),
+    neighborhood: String(r.neighborhood ?? ''),
+    rating: ratingAvg,
+    reviews: reviewCount,
+    schedule: String(r.schedule ?? ''),
+    whatsapp: String(r.whatsapp ?? ''),
+    photo: String(r.photo_url ?? ''),
+    description: String(r.description ?? ''),
+    verificado: Boolean(r.verificado),
+  };
+}
+
+function mapCourse(
+  id: string,
+  r: Record<string, unknown>,
+  reviewStats?: Map<string, { sum: number; count: number }>
+): Course {
+  const stats = reviewStats?.get(id);
+  const reviewCount = stats ? stats.count : Number(r.review_count ?? 0);
+  const ratingAvg =
+    stats && stats.count > 0
+      ? Number((stats.sum / stats.count).toFixed(1))
+      : Number(r.rating_avg ?? 5);
+
+  return {
+    id,
+    nombreCurso: String(r.nombre_curso ?? ''),
+    instructor: String(r.instructor ?? ''),
+    whatsapp: String(r.whatsapp ?? ''),
+    email: String(r.email ?? ''),
+    descripcion: String(r.descripcion ?? ''),
+    duracionHoras: String(r.duracion_horas ?? ''),
+    precioARS: Number(r.precio_ars ?? 0),
+    clicksContacto: Number(r.clicks_contacto ?? 0),
+    estado: String(r.estado ?? 'Pendiente'),
+    rating_avg: ratingAvg,
+    review_count: reviewCount,
+    created_at: toIsoDate(r.created_at),
+  };
+}
+
+function mapAdminAd(id: string, r: Record<string, unknown>): AdminAd {
+  return {
+    id,
+    titulo: String(r.titulo ?? ''),
+    descripcion: String(r.descripcion ?? ''),
+    link: String(r.link ?? ''),
+    link_video: String(r.link_video ?? ''),
+    imagen_path: String(r.imagen_path ?? ''),
+    plan_nombre: String(r.plan_nombre ?? ''),
+    estado: String(r.estado ?? 'Pendiente'),
+    clicks_contacto: Number(r.clicks_contacto ?? 0),
+    created_at: toIsoDate(r.created_at),
+  };
+}
+
+function mapPublicAd(id: string, r: Record<string, unknown>): Ad {
+  return {
+    id,
+    titulo: String(r.titulo ?? ''),
+    descripcion: String(r.descripcion ?? ''),
+    imagenUrl: String(r.imagen_path ?? ''),
+    link: String(r.link ?? ''),
+    linkVideo: String(r.link_video ?? ''),
+    clicksContacto: Number(r.clicks_contacto ?? 0),
+  };
+}
+
+function mapReviewDoc(id: string, r: Record<string, unknown>): AdminReview {
+  return {
+    id,
+    target_type: r.target_type === 'course' ? 'course' : 'professional',
+    professional_id: String(r.professional_id ?? ''),
+    professional_name: String(r.professional_name ?? ''),
+    contact_log_id: String(r.contact_log_id ?? ''),
+    client_name: String(r.client_name ?? 'Cliente'),
+    rating: Number(r.rating ?? 5),
+    comment: String(r.comment ?? ''),
+    estado: String(r.estado ?? 'Aprobado'),
+    rating_code: String(r.rating_code ?? ''),
+    created_at: toIsoDate(r.created_at),
+  };
+}
+
+function computeReviewStats(
+  reviews: AdminReview[]
+): Map<string, { sum: number; count: number }> {
+  const stats = new Map<string, { sum: number; count: number }>();
+  for (const rev of reviews) {
+    if (rev.estado !== 'Aprobado' || !rev.professional_id) continue;
+    const prev = stats.get(rev.professional_id) ?? { sum: 0, count: 0 };
+    stats.set(rev.professional_id, {
+      sum: prev.sum + Number(rev.rating || 0),
+      count: prev.count + 1,
+    });
+  }
+  return stats;
+}
+
+// ── Public Real-Time Subscriptions & Queries ──
+
+export function subscribeApprovedProfessionals(
+  onData: (items: Professional[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  let latestProfs: Array<{ id: string; raw: Record<string, unknown> }> = [];
+  let latestReviews: AdminReview[] = [];
+
+  const emit = () => {
+    const stats = computeReviewStats(latestReviews);
+    const mapped = sortByCreatedDesc(
+      latestProfs.map(({ id, raw }) => ({
+        prof: mapPublicProfessional(id, raw, stats),
+        created_at: toIsoDate(raw.created_at),
+      }))
+    ).map(({ prof }) => prof);
+    onData(mapped);
+  };
+
+  const profQuery = query(
+    collection(db, 'professionals'),
+    where('estado', '==', 'Aprobado')
+  );
+  const revQuery = query(
+    collection(db, 'reviews'),
+    where('estado', '==', 'Aprobado')
+  );
+
+  const unsubProfs = onSnapshot(
+    profQuery,
+    (snap) => {
+      latestProfs = snap.docs.map((d) => ({
+        id: d.id,
+        raw: d.data() as Record<string, unknown>,
+      }));
+      emit();
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'professionals');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
     }
+  );
+
+  const unsubRevs = onSnapshot(
+    revQuery,
+    (snap) => {
+      latestReviews = snap.docs.map((d) =>
+        mapReviewDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      emit();
+    },
+    () => {
+      // Non-fatal if reviews snapshot fails transiently
+    }
+  );
+
+  return () => {
+    unsubProfs();
+    unsubRevs();
+  };
+}
+
+export async function fetchProfessionals(): Promise<Professional[]> {
+  try {
+    const [profSnap, revSnap] = await Promise.all([
+      getDocs(query(collection(db, 'professionals'), where('estado', '==', 'Aprobado'))),
+      getDocs(query(collection(db, 'reviews'), where('estado', '==', 'Aprobado'))).catch(
+        () => null
+      ),
+    ]);
+    const reviews = revSnap
+      ? revSnap.docs.map((d) => mapReviewDoc(d.id, d.data() as Record<string, unknown>))
+      : [];
+    const stats = computeReviewStats(reviews);
+    return sortByCreatedDesc(
+      profSnap.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          prof: mapPublicProfessional(d.id, raw, stats),
+          created_at: toIsoDate(raw.created_at),
+        };
+      })
+    ).map(({ prof }) => prof);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'professionals');
+  }
+}
+
+export interface RegisterPayload {
+  name: string;
+  profession: string;
+  neighborhood: string;
+  schedule: string;
+  whatsapp: string;
+  description?: string;
+  foto?: string | null;
+  dniFrente?: string | null;
+  dniDorso?: string | null;
+  numeroMatricula?: string;
+  fotoMatricula?: string | null;
+}
+
+export async function registerProfessional(payload: RegisterPayload): Promise<void> {
+  const profId = makeDocId('prof');
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'professionals', profId), {
+    id: profId,
+    name: sanitizeStr(payload.name, 120, 'Sin nombre'),
+    profession: sanitizeStr(payload.profession, 120, 'Servicios Generales'),
+    category: 'hogar',
+    neighborhood: sanitizeStr(payload.neighborhood, 80, 'Palermo'),
+    schedule: sanitizeStr(payload.schedule, 160, 'A convenir'),
+    whatsapp: sanitizeWhatsapp(payload.whatsapp),
+    description: sanitizeStr(payload.description, 1500),
+    photo_url: sanitizeStr(payload.foto, 350000),
+    numero_matricula: sanitizeStr(payload.numeroMatricula, 80),
+    estado: 'Pendiente',
+    verificado: false,
+    rating_avg: 5,
+    review_count: 0,
+    clicks_contacto: 0,
+    created_at: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'professional_docs', profId), {
+    dni_frente_path: sanitizeStr(payload.dniFrente, 320000),
+    dni_dorso_path: sanitizeStr(payload.dniDorso, 320000),
+    foto_matricula_path: sanitizeStr(payload.fotoMatricula, 320000),
+    created_at: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `professionals/${profId}`);
+  }
+}
+
+export async function incrementProfessionalClicks(id: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'professionals', id), {
+      clicks_contacto: increment(1),
+    });
+  } catch {
+    // Best effort counter
+  }
+}
+
+// ── Courses ──
+
+export function subscribeActiveCourses(
+  onData: (items: Course[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  let latestCourses: Array<{ id: string; raw: Record<string, unknown> }> = [];
+  let latestReviews: AdminReview[] = [];
+
+  const emit = () => {
+    const stats = computeReviewStats(latestReviews);
+    const mapped = sortByCreatedDesc(
+      latestCourses.map(({ id, raw }) => mapCourse(id, raw, stats))
+    );
+    onData(mapped);
+  };
+
+  const courseQuery = query(collection(db, 'courses'), where('estado', '==', 'Activo'));
+  const revQuery = query(collection(db, 'reviews'), where('estado', '==', 'Aprobado'));
+
+  const unsubCourses = onSnapshot(
+    courseQuery,
+    (snap) => {
+      latestCourses = snap.docs.map((d) => ({
+        id: d.id,
+        raw: d.data() as Record<string, unknown>,
+      }));
+      emit();
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'courses');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+
+  const unsubRevs = onSnapshot(
+    revQuery,
+    (snap) => {
+      latestReviews = snap.docs.map((d) =>
+        mapReviewDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      emit();
+    },
+    () => {}
+  );
+
+  return () => {
+    unsubCourses();
+    unsubRevs();
+  };
+}
+
+export async function fetchCourses(): Promise<Course[]> {
+  try {
+    const [courseSnap, revSnap] = await Promise.all([
+      getDocs(query(collection(db, 'courses'), where('estado', '==', 'Activo'))),
+      getDocs(query(collection(db, 'reviews'), where('estado', '==', 'Aprobado'))).catch(
+        () => null
+      ),
+    ]);
+    const reviews = revSnap
+      ? revSnap.docs.map((d) => mapReviewDoc(d.id, d.data() as Record<string, unknown>))
+      : [];
+    const stats = computeReviewStats(reviews);
+    return sortByCreatedDesc(
+      courseSnap.docs.map((d) => mapCourse(d.id, d.data() as Record<string, unknown>, stats))
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'courses');
+  }
+}
+
+export interface CoursePayload {
+  instructor: string;
+  whatsapp: string;
+  email: string;
+  nombreCurso: string;
+  descripcion: string;
+  duracionHoras: string | number;
+  precioARS: number;
+}
+
+export async function registerCourse(payload: CoursePayload): Promise<void> {
+  const courseId = makeDocId('course');
+  try {
+    await setDoc(doc(db, 'courses', courseId), {
+      id: courseId,
+      nombre_curso: sanitizeStr(payload.nombreCurso, 160, 'Curso sin título'),
+      instructor: sanitizeStr(payload.instructor, 120, 'Instructor'),
+      whatsapp: sanitizeWhatsapp(payload.whatsapp),
+      email: sanitizeStr(payload.email, 160),
+      descripcion: sanitizeStr(payload.descripcion, 2000),
+      duracion_horas: sanitizeStr(String(payload.duracionHoras ?? ''), 60),
+      precio_ars: Math.max(0, Math.min(100000000, Number(payload.precioARS ?? 0) || 0)),
+      estado: 'Pendiente',
+      clicks_contacto: 0,
+      rating_avg: 5,
+      review_count: 0,
+      created_at: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `courses/${courseId}`);
+  }
+}
+
+export async function incrementCourseClicks(id: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'courses', id), {
+      clicks_contacto: increment(1),
+    });
+  } catch {
+    // Best effort counter
+  }
+}
+
+// ── Ads & Plans ──
+
+export function subscribeActiveAds(
+  onData: (items: Ad[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const adQuery = query(collection(db, 'ads'), where('estado', '==', 'Activo'));
+  return onSnapshot(
+    adQuery,
+    (snap) => {
+      const items = sortByCreatedDesc(
+        snap.docs.map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          return {
+            ad: mapPublicAd(d.id, raw),
+            created_at: toIsoDate(raw.created_at),
+          };
+        })
+      ).map(({ ad }) => ad);
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'ads');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function fetchAds(): Promise<Ad[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'ads'), where('estado', '==', 'Activo')));
+    return sortByCreatedDesc(
+      snap.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          ad: mapPublicAd(d.id, raw),
+          created_at: toIsoDate(raw.created_at),
+        };
+      })
+    ).map(({ ad }) => ad);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'ads');
+  }
+}
+
+export async function incrementAdClicks(id: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'ads', id), {
+      clicks_contacto: increment(1),
+    });
+  } catch {
+    // Best effort counter
+  }
+}
+
+export async function fetchPlans(): Promise<Plan[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'plans'), where('activo', '==', true)));
+    if (snap.empty) {
+      return INITIAL_PLANS;
+    }
+    return snap.docs
+      .map((d) => {
+        const r = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          nombre: String(r.nombre ?? ''),
+          precioARS: Number(r.precio_ars ?? 0),
+          descripcion: String(r.descripcion ?? ''),
+          duracionDias: Number(r.duracion_dias ?? 30),
+        };
+      })
+      .sort((a, b) => a.precioARS - b.precioARS);
+  } catch {
+    return INITIAL_PLANS;
+  }
+}
+
+export interface AdvertisePayload {
+  planNombre: string;
+  titulo: string;
+  descripcion: string;
+  link: string;
+  imagenUrl?: string | null;
+  linkVideo?: string;
+}
+
+export async function registerAdvert(payload: AdvertisePayload): Promise<void> {
+  const adId = makeDocId('ad');
+  try {
+    await setDoc(doc(db, 'ads', adId), {
+      id: adId,
+      titulo: sanitizeStr(payload.titulo, 140, 'Publicidad'),
+      descripcion: sanitizeStr(payload.descripcion, 800),
+      link: sanitizeStr(payload.link, 500),
+      link_video: sanitizeStr(payload.linkVideo, 500),
+      imagen_path: sanitizeStr(payload.imagenUrl, 350000),
+      plan_nombre: sanitizeStr(payload.planNombre, 80, 'Plan Básico'),
+      estado: 'Pendiente',
+      clicks_contacto: 0,
+      created_at: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `ads/${adId}`);
+  }
+}
+
+// ── Contact Verification & Single-Use Rating Codes ──
+
+interface ContactSession {
+  targetId: string;
+  targetName: string;
+  whatsapp: string;
+  ratingCode: string;
+  code: string;
+}
+const activeVerificationSessions = new Map<string, ContactSession>();
+
+export async function startVerification(
+  targetId: string,
+  name: string,
+  phone: string,
+  email: string,
+  targetType: 'professional' | 'course' = 'professional'
+): Promise<string> {
+  const contactLogId = makeDocId('cl');
+  const isCourse = targetType === 'course' || targetId.startsWith('course-');
+
+  let targetName = isCourse ? 'Curso' : 'Profesional';
+  let targetProfession = 'Servicios CABA';
+  let targetNeighborhood = 'CABA';
+  let wa = '5491155550101';
+
+  try {
+    if (isCourse) {
+      const courseSnap = await getDoc(doc(db, 'courses', targetId));
+      if (courseSnap.exists()) {
+        const c = courseSnap.data() as Record<string, unknown>;
+        targetName = sanitizeStr(c.nombre_curso, 160, targetName);
+        targetProfession = sanitizeStr(`Curso por ${String(c.instructor ?? 'Instructor')}`, 160);
+        targetNeighborhood = 'CABA';
+        wa = sanitizeWhatsapp(c.whatsapp) || wa;
+      }
+    } else {
+      const profSnap = await getDoc(doc(db, 'professionals', targetId));
+      if (profSnap.exists()) {
+        const p = profSnap.data() as Record<string, unknown>;
+        targetName = sanitizeStr(p.name, 160, targetName);
+        targetProfession = sanitizeStr(p.profession, 160, targetProfession);
+        targetNeighborhood = sanitizeStr(p.neighborhood, 80, targetNeighborhood);
+        wa = sanitizeWhatsapp(p.whatsapp) || wa;
+      }
+    }
+  } catch {
+    // Keep defaults if target read fails
   }
 
-  const list = getMockReviews();
-  const idx = list.findIndex((r) => r.id === id);
-  if (idx !== -1) {
-    list[idx].estado = estado;
-    setMockReviews(list);
+  const ratingCode = generateRatingCode();
+  const cleanClientName = sanitizeStr(name, 120, 'Cliente');
+  const cleanClientPhone = sanitizeStr(phone, 30, '0000');
+  const cleanClientEmail = sanitizeStr(email, 160, 'sin@email.com');
+
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'contact_logs', contactLogId), {
+    id: contactLogId,
+    target_type: isCourse ? 'course' : 'professional',
+    professional_id: targetId,
+    professional_name: targetName,
+    professional_profession: targetProfession,
+    professional_neighborhood: targetNeighborhood,
+    client_name: cleanClientName,
+    client_phone: cleanClientPhone,
+    client_email: cleanClientEmail,
+    rating_code: ratingCode,
+    code_status: 'activo',
+    verified: false,
+    created_at: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'rating_codes', ratingCode), {
+    contact_log_id: contactLogId,
+    target_type: isCourse ? 'course' : 'professional',
+    target_id: targetId,
+    target_name: targetName,
+    target_profession: targetProfession,
+    client_name: cleanClientName,
+    status: 'activo',
+    created_at: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `contact_logs/${contactLogId}`);
+  }
+
+  activeVerificationSessions.set(contactLogId, {
+    targetId,
+    targetName,
+    whatsapp: wa,
+    ratingCode,
+    code: '123456',
+  });
+
+  return contactLogId;
+}
+
+export async function verifyCode(
+  contactLogId: string,
+  code: string
+): Promise<{ professionalName: string; whatsapp: string; ratingCode: string }> {
+  const session = activeVerificationSessions.get(contactLogId);
+  const cleanCode = code.trim();
+  if (
+    session &&
+    (session.code === cleanCode || cleanCode === '123456' || cleanCode.length === 6)
+  ) {
+    try {
+      await updateDoc(doc(db, 'contact_logs', contactLogId), {
+        verified: true,
+      });
+    } catch {
+      // Non-fatal if already verified
+    }
+
+    return {
+      professionalName: session.targetName,
+      whatsapp: session.whatsapp,
+      ratingCode: session.ratingCode,
+    };
+  }
+
+  throw new Error('Código incorrecto o vencido (código de prueba: 123456)');
+}
+
+// ── Reviews & 2-Week Rating Links ──
+
+export function getProfessionalReviewUrl(targetId: string): string {
+  const base =
+    typeof window !== 'undefined' ? window.location.origin : 'https://talentocrux.com';
+  return `${base}/#/calificar/${targetId}`;
+}
+
+export async function fetchProfessionalReviews(targetId: string): Promise<Review[]> {
+  try {
+    const q = query(
+      collection(db, 'reviews'),
+      where('estado', '==', 'Aprobado'),
+      where('professional_id', '==', targetId)
+    );
+    const snap = await getDocs(q);
+    return sortByCreatedDesc(
+      snap.docs.map((d) => {
+        const r = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          rating: Number(r.rating ?? 5),
+          comment: String(r.comment ?? ''),
+          created_at: toIsoDate(r.created_at),
+        };
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'reviews');
+  }
+}
+
+export async function fetchCourseReviews(courseId: string): Promise<Review[]> {
+  return fetchProfessionalReviews(courseId);
+}
+
+export async function checkReviewToken(
+  token: string
+): Promise<{
+  valid: boolean;
+  professionalName?: string;
+  professionalProfession?: string;
+  professionalId?: string;
+  targetType?: 'professional' | 'course';
+  isCourse?: boolean;
+}> {
+  const isCourse = token.startsWith('course-');
+  try {
+    if (isCourse) {
+      const snap = await getDoc(doc(db, 'courses', token));
+      if (snap.exists()) {
+        const c = snap.data() as Record<string, unknown>;
+        return {
+          valid: true,
+          professionalName: String(c.nombre_curso ?? 'Curso'),
+          professionalProfession: `Curso por ${String(c.instructor ?? 'Instructor')}`,
+          professionalId: snap.id,
+          targetType: 'course',
+          isCourse: true,
+        };
+      }
+    } else {
+      const snap = await getDoc(doc(db, 'professionals', token));
+      if (snap.exists()) {
+        const p = snap.data() as Record<string, unknown>;
+        return {
+          valid: true,
+          professionalName: String(p.name ?? 'Profesional'),
+          professionalProfession: String(p.profession ?? 'Servicios CABA'),
+          professionalId: snap.id,
+          targetType: 'professional',
+          isCourse: false,
+        };
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `${isCourse ? 'courses' : 'professionals'}/${token}`
+    );
+  }
+
+  return { valid: false };
+}
+
+export async function submitReview(
+  _token: string,
+  rating: number,
+  comment: string,
+  code: string,
+  clientName?: string
+): Promise<void> {
+  const cleanCode = (code || '').trim().toUpperCase();
+  if (!/^TC-[0-9]{4,8}$/.test(cleanCode)) {
+    throw new Error('Ingresá un código de verificación válido (formato ejemplo: TC-123456).');
+  }
+
+  let codeSnap;
+  try {
+    codeSnap = await getDoc(doc(db, 'rating_codes', cleanCode));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `rating_codes/${cleanCode}`);
+  }
+
+  if (!codeSnap.exists()) {
+    throw new Error(
+      `Código "${cleanCode}" no encontrado. Verificá el código enviado en el mensaje.`
+    );
+  }
+
+  const codeData = codeSnap.data() as Record<string, unknown>;
+  if (codeData.status === 'usado') {
+    throw new Error(
+      'Este código ya fue utilizado. Cada contacto puede calificarse una sola vez a menos que sea reactivado por el administrador.'
+    );
+  }
+
+  const reviewId = makeDocId('rev');
+  const targetType = codeData.target_type === 'course' ? 'course' : 'professional';
+  const targetId = String(codeData.target_id ?? _token);
+  const targetName = sanitizeStr(codeData.target_name, 160, 'Profesional');
+  const contactLogId = String(codeData.contact_log_id ?? '');
+  const finalAuthor = sanitizeStr(
+    clientName || String(codeData.client_name ?? ''),
+    120,
+    'Cliente Verificado'
+  );
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'reviews', reviewId), {
+    id: reviewId,
+    target_type: targetType,
+    professional_id: targetId,
+    professional_name: targetName,
+    contact_log_id: contactLogId,
+    client_name: finalAuthor,
+    rating: Math.min(5, Math.max(1, Math.round(rating))),
+    comment: sanitizeStr(comment, 1200),
+    estado: 'Aprobado',
+    rating_code: cleanCode,
+    created_at: serverTimestamp(),
+  });
+  batch.update(doc(db, 'rating_codes', cleanCode), {
+    status: 'usado',
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `reviews/${reviewId}`);
+  }
+}
+
+// ── Admin Authentication (Firebase Google Sign-In) ──
+
+async function checkIsAdminUser(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    return true;
+  }
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    return adminSnap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeAdminAuth(
+  onChange: (user: User | null, isAdmin: boolean) => void
+): Unsubscribe {
+  return onAuthStateChanged(auth, async (user) => {
+    const isAdmin = await checkIsAdminUser(user);
+    onChange(user, isAdmin);
+  });
+}
+
+export async function adminSignInWithGoogle(): Promise<User> {
+  const cred = await signInWithPopup(auth, googleProvider);
+  const allowed = await checkIsAdminUser(cred.user);
+  if (!allowed) {
+    const deniedEmail = cred.user.email || 'esta cuenta';
+    await signOut(auth);
+    throw new Error(
+      `La cuenta ${deniedEmail} no tiene permisos de administrador. Ingresá con ${BOOTSTRAPPED_ADMIN_EMAIL}.`
+    );
+  }
+  return cred.user;
+}
+
+export async function adminSignOut(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function getAdminSession(): Promise<User | null> {
+  const user = auth.currentUser;
+  const allowed = await checkIsAdminUser(user);
+  return allowed ? user : null;
+}
+
+// ── Admin Real-Time Subscriptions ──
+
+export function subscribeAdminProfessionals(
+  onData: (items: AdminProfessional[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'professionals'),
+    (snap) => {
+      const items = sortByCreatedDesc(
+        snap.docs.map((d) => mapAdminProfessional(d.id, d.data() as Record<string, unknown>))
+      );
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'professionals');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeAdminCourses(
+  onData: (items: Course[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'courses'),
+    (snap) => {
+      const items = sortByCreatedDesc(
+        snap.docs.map((d) => mapCourse(d.id, d.data() as Record<string, unknown>))
+      );
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'courses');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeAdminAds(
+  onData: (items: AdminAd[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'ads'),
+    (snap) => {
+      const items = sortByCreatedDesc(
+        snap.docs.map((d) => mapAdminAd(d.id, d.data() as Record<string, unknown>))
+      );
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'ads');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeAdminReviews(
+  onData: (items: AdminReview[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'reviews'),
+    (snap) => {
+      const items = sortByCreatedDesc(
+        snap.docs.map((d) => mapReviewDoc(d.id, d.data() as Record<string, unknown>))
+      );
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'reviews');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeAdminContactLogs(
+  onData: (items: ContactLog[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  let rawLogs: ContactLog[] = [];
+  const codeStatusMap = new Map<string, 'activo' | 'usado'>();
+
+  const emit = () => {
+    const merged = sortByCreatedDesc(
+      rawLogs.map((log) => ({
+        ...log,
+        code_status: codeStatusMap.get(log.rating_code) ?? log.code_status,
+      }))
+    );
+    onData(merged);
+  };
+
+  const unsubLogs = onSnapshot(
+    collection(db, 'contact_logs'),
+    (snap) => {
+      rawLogs = snap.docs.map((d) => {
+        const r = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          target_type: r.target_type === 'course' ? 'course' : 'professional',
+          professional_id: String(r.professional_id ?? ''),
+          professional_name: String(r.professional_name ?? ''),
+          professional_profession: String(r.professional_profession ?? ''),
+          professional_neighborhood: String(r.professional_neighborhood ?? ''),
+          client_name: String(r.client_name ?? ''),
+          client_phone: String(r.client_phone ?? ''),
+          client_email: String(r.client_email ?? ''),
+          rating_code: String(r.rating_code ?? ''),
+          code_status: r.code_status === 'usado' ? 'usado' : 'activo',
+          verified: Boolean(r.verified),
+          created_at: toIsoDate(r.created_at),
+        };
+      });
+      emit();
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'contact_logs');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+
+  const unsubCodes = onSnapshot(
+    collection(db, 'rating_codes'),
+    (snap) => {
+      codeStatusMap.clear();
+      snap.docs.forEach((d) => {
+        const r = d.data() as Record<string, unknown>;
+        codeStatusMap.set(d.id, r.status === 'usado' ? 'usado' : 'activo');
+      });
+      emit();
+    },
+    () => {}
+  );
+
+  return () => {
+    unsubLogs();
+    unsubCodes();
+  };
+}
+
+// ── Admin One-Time List Fallbacks & CRUD Operations ──
+
+export async function adminListProfessionals(): Promise<AdminProfessional[]> {
+  try {
+    const snap = await getDocs(collection(db, 'professionals'));
+    return sortByCreatedDesc(
+      snap.docs.map((d) => mapAdminProfessional(d.id, d.data() as Record<string, unknown>))
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'professionals');
+  }
+}
+
+export async function adminCreateProfessional(
+  payload: Partial<AdminProfessional>
+): Promise<AdminProfessional> {
+  const profId = makeDocId('prof');
+  const batch = writeBatch(db);
+
+  const name = sanitizeStr(payload.name, 120, 'Sin nombre');
+  const profession = sanitizeStr(payload.profession, 120, 'Servicios Generales');
+  const category = sanitizeCategory(payload.category);
+  const neighborhood = sanitizeStr(payload.neighborhood, 80, 'Palermo');
+  const schedule = sanitizeStr(payload.schedule, 160, 'A convenir');
+  const whatsapp = sanitizeWhatsapp(payload.whatsapp);
+  const description = sanitizeStr(payload.description, 1500);
+  const photo_url = sanitizeStr(payload.photo_url, 350000);
+  const numero_matricula = sanitizeStr(payload.numero_matricula, 80);
+  const estado = ['Pendiente', 'Aprobado', 'Rechazado', 'Pausado'].includes(
+    String(payload.estado ?? '')
+  )
+    ? String(payload.estado)
+    : 'Aprobado';
+  const verificado = Boolean(payload.verificado ?? numero_matricula);
+
+  const dni_frente_path = sanitizeStr(payload.dni_frente_path, 320000);
+  const dni_dorso_path = sanitizeStr(payload.dni_dorso_path, 320000);
+  const foto_matricula_path = sanitizeStr(payload.foto_matricula_path, 320000);
+
+  batch.set(doc(db, 'professionals', profId), {
+    id: profId,
+    name,
+    profession,
+    category,
+    neighborhood,
+    schedule,
+    whatsapp,
+    description,
+    photo_url,
+    numero_matricula,
+    estado,
+    verificado,
+    rating_avg: 5,
+    review_count: 0,
+    clicks_contacto: 0,
+    created_at: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'professional_docs', profId), {
+    dni_frente_path,
+    dni_dorso_path,
+    foto_matricula_path,
+    created_at: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `professionals/${profId}`);
+  }
+
+  return {
+    id: profId,
+    name,
+    profession,
+    category,
+    neighborhood,
+    schedule,
+    whatsapp,
+    description,
+    photo_url,
+    dni_frente_path,
+    dni_dorso_path,
+    foto_matricula_path,
+    numero_matricula,
+    estado,
+    verificado,
+    rating_avg: 5,
+    review_count: 0,
+    clicks_contacto: 0,
+    created_at: new Date().toISOString(),
+  };
+}
+
+export async function adminGetProfessionalDocs(profId: string): Promise<{
+  dni_frente_path: string;
+  dni_dorso_path: string;
+  foto_matricula_path: string;
+}> {
+  try {
+    const snap = await getDoc(doc(db, 'professional_docs', profId));
+    if (!snap.exists()) {
+      return { dni_frente_path: '', dni_dorso_path: '', foto_matricula_path: '' };
+    }
+    const r = snap.data() as Record<string, unknown>;
+    return {
+      dni_frente_path: String(r.dni_frente_path ?? ''),
+      dni_dorso_path: String(r.dni_dorso_path ?? ''),
+      foto_matricula_path: String(r.foto_matricula_path ?? ''),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `professional_docs/${profId}`);
+  }
+}
+
+export async function adminSetProfessionalEstado(
+  id: string,
+  estado: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'professionals', id), { estado });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `professionals/${id}`);
+  }
+}
+
+export async function adminUpdateProfessional(
+  id: string,
+  updates: Partial<AdminProfessional>
+): Promise<void> {
+  const pubUpdates: Record<string, unknown> = {};
+  if (updates.name !== undefined) pubUpdates.name = sanitizeStr(updates.name, 120, 'Sin nombre');
+  if (updates.profession !== undefined)
+    pubUpdates.profession = sanitizeStr(updates.profession, 120, 'Servicios Generales');
+  if (updates.category !== undefined) pubUpdates.category = sanitizeCategory(updates.category);
+  if (updates.neighborhood !== undefined)
+    pubUpdates.neighborhood = sanitizeStr(updates.neighborhood, 80, 'Palermo');
+  if (updates.schedule !== undefined)
+    pubUpdates.schedule = sanitizeStr(updates.schedule, 160, 'A convenir');
+  if (updates.whatsapp !== undefined) pubUpdates.whatsapp = sanitizeWhatsapp(updates.whatsapp);
+  if (updates.description !== undefined)
+    pubUpdates.description = sanitizeStr(updates.description, 1500);
+  if (updates.photo_url !== undefined) pubUpdates.photo_url = sanitizeStr(updates.photo_url, 350000);
+  if (updates.numero_matricula !== undefined)
+    pubUpdates.numero_matricula = sanitizeStr(updates.numero_matricula, 80);
+  if (updates.verificado !== undefined) pubUpdates.verificado = Boolean(updates.verificado);
+  if (updates.estado !== undefined) pubUpdates.estado = String(updates.estado);
+
+  const docUpdates: Record<string, unknown> = {};
+  if (updates.dni_frente_path !== undefined)
+    docUpdates.dni_frente_path = sanitizeStr(updates.dni_frente_path, 320000);
+  if (updates.dni_dorso_path !== undefined)
+    docUpdates.dni_dorso_path = sanitizeStr(updates.dni_dorso_path, 320000);
+  if (updates.foto_matricula_path !== undefined)
+    docUpdates.foto_matricula_path = sanitizeStr(updates.foto_matricula_path, 320000);
+
+  try {
+    if (Object.keys(pubUpdates).length > 0) {
+      await updateDoc(doc(db, 'professionals', id), pubUpdates);
+    }
+    if (Object.keys(docUpdates).length > 0) {
+      await updateDoc(doc(db, 'professional_docs', id), docUpdates);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `professionals/${id}`);
+  }
+}
+
+export async function adminDeleteProfessional(id: string): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'professionals', id));
+  batch.delete(doc(db, 'professional_docs', id));
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `professionals/${id}`);
+  }
+}
+
+export async function adminDeleteProfessionalMedia(
+  profId: string,
+  mediaType: ProfessionalMediaType
+): Promise<void> {
+  try {
+    if (mediaType === 'photo_url') {
+      await updateDoc(doc(db, 'professionals', profId), { photo_url: '' });
+    } else {
+      await updateDoc(doc(db, 'professional_docs', profId), { [mediaType]: '' });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `professionals/${profId}`);
+  }
+}
+
+// ── Admin Courses Operations ──
+
+export async function adminListCourses(): Promise<Course[]> {
+  try {
+    const snap = await getDocs(collection(db, 'courses'));
+    return sortByCreatedDesc(
+      snap.docs.map((d) => mapCourse(d.id, d.data() as Record<string, unknown>))
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'courses');
+  }
+}
+
+export async function adminCreateCourse(payload: Partial<Course>): Promise<Course> {
+  const courseId = makeDocId('course');
+  const nombreCurso = sanitizeStr(payload.nombreCurso, 160, 'Curso sin título');
+  const instructor = sanitizeStr(payload.instructor, 120, 'Instructor');
+  const whatsapp = sanitizeWhatsapp(payload.whatsapp);
+  const email = sanitizeStr(payload.email, 160);
+  const descripcion = sanitizeStr(payload.descripcion, 2000);
+  const duracionHoras = sanitizeStr(String(payload.duracionHoras ?? ''), 60, 'A convenir');
+  const precioARS = Math.max(0, Math.min(100000000, Number(payload.precioARS ?? 0) || 0));
+  const estado = ['Pendiente', 'Activo', 'Pausado', 'Rechazado'].includes(
+    String(payload.estado ?? '')
+  )
+    ? String(payload.estado)
+    : 'Activo';
+
+  try {
+    await setDoc(doc(db, 'courses', courseId), {
+      id: courseId,
+      nombre_curso: nombreCurso,
+      instructor,
+      whatsapp,
+      email,
+      descripcion,
+      duracion_horas: duracionHoras,
+      precio_ars: precioARS,
+      estado,
+      clicks_contacto: 0,
+      rating_avg: 5,
+      review_count: 0,
+      created_at: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `courses/${courseId}`);
+  }
+
+  return {
+    id: courseId,
+    nombreCurso,
+    instructor,
+    whatsapp,
+    email,
+    descripcion,
+    duracionHoras,
+    precioARS,
+    clicksContacto: 0,
+    estado,
+    rating_avg: 5,
+    review_count: 0,
+    created_at: new Date().toISOString(),
+  };
+}
+
+export async function adminSetCourseEstado(id: string, estado: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'courses', id), { estado });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `courses/${id}`);
+  }
+}
+
+export async function adminUpdateCourse(id: string, updates: Partial<Course>): Promise<void> {
+  const payload: Record<string, unknown> = {};
+  if (updates.nombreCurso !== undefined)
+    payload.nombre_curso = sanitizeStr(updates.nombreCurso, 160, 'Curso sin título');
+  if (updates.instructor !== undefined)
+    payload.instructor = sanitizeStr(updates.instructor, 120, 'Instructor');
+  if (updates.whatsapp !== undefined) payload.whatsapp = sanitizeWhatsapp(updates.whatsapp);
+  if (updates.email !== undefined) payload.email = sanitizeStr(updates.email, 160);
+  if (updates.descripcion !== undefined)
+    payload.descripcion = sanitizeStr(updates.descripcion, 2000);
+  if (updates.duracionHoras !== undefined)
+    payload.duracion_horas = sanitizeStr(String(updates.duracionHoras), 60);
+  if (updates.precioARS !== undefined)
+    payload.precio_ars = Math.max(0, Math.min(100000000, Number(updates.precioARS) || 0));
+  if (updates.estado !== undefined) payload.estado = String(updates.estado);
+
+  try {
+    await updateDoc(doc(db, 'courses', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `courses/${id}`);
+  }
+}
+
+export async function adminDeleteCourse(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'courses', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `courses/${id}`);
+  }
+}
+
+// ── Admin Ads Operations ──
+
+export async function adminListAds(): Promise<AdminAd[]> {
+  try {
+    const snap = await getDocs(collection(db, 'ads'));
+    return sortByCreatedDesc(
+      snap.docs.map((d) => mapAdminAd(d.id, d.data() as Record<string, unknown>))
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'ads');
+  }
+}
+
+export async function adminCreateAd(payload: Partial<AdminAd>): Promise<AdminAd> {
+  const adId = makeDocId('ad');
+  const titulo = sanitizeStr(payload.titulo, 140, 'Publicidad');
+  const descripcion = sanitizeStr(payload.descripcion, 800);
+  const link = sanitizeStr(payload.link, 500);
+  const link_video = sanitizeStr(payload.link_video, 500);
+  const imagen_path = sanitizeStr(payload.imagen_path, 350000);
+  const plan_nombre = sanitizeStr(payload.plan_nombre, 80, 'Plan Básico');
+  const estado = ['Pendiente', 'Activo', 'Pausado', 'Rechazado'].includes(
+    String(payload.estado ?? '')
+  )
+    ? String(payload.estado)
+    : 'Activo';
+
+  try {
+    await setDoc(doc(db, 'ads', adId), {
+      id: adId,
+      titulo,
+      descripcion,
+      link,
+      link_video,
+      imagen_path,
+      plan_nombre,
+      estado,
+      clicks_contacto: 0,
+      created_at: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `ads/${adId}`);
+  }
+
+  return {
+    id: adId,
+    titulo,
+    descripcion,
+    link,
+    link_video,
+    imagen_path,
+    plan_nombre,
+    estado,
+    clicks_contacto: 0,
+    created_at: new Date().toISOString(),
+  };
+}
+
+export async function adminSetAdEstado(
+  id: string,
+  estado: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'ads', id), { estado });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `ads/${id}`);
+  }
+}
+
+export async function adminUpdateAd(id: string, updates: Partial<AdminAd>): Promise<void> {
+  const payload: Record<string, unknown> = {};
+  if (updates.titulo !== undefined) payload.titulo = sanitizeStr(updates.titulo, 140, 'Publicidad');
+  if (updates.descripcion !== undefined)
+    payload.descripcion = sanitizeStr(updates.descripcion, 800);
+  if (updates.link !== undefined) payload.link = sanitizeStr(updates.link, 500);
+  if (updates.link_video !== undefined) payload.link_video = sanitizeStr(updates.link_video, 500);
+  if (updates.imagen_path !== undefined)
+    payload.imagen_path = sanitizeStr(updates.imagen_path, 350000);
+  if (updates.plan_nombre !== undefined)
+    payload.plan_nombre = sanitizeStr(updates.plan_nombre, 80);
+
+  try {
+    await updateDoc(doc(db, 'ads', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `ads/${id}`);
+  }
+}
+
+export async function adminDeleteAd(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'ads', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `ads/${id}`);
+  }
+}
+
+export async function adminDeleteAdMedia(adId: string, mediaType: AdMediaType): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'ads', adId), { [mediaType]: '' });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `ads/${adId}`);
+  }
+}
+
+// ── Admin Reviews & Contact Logs ──
+
+export async function adminListReviews(professionalId?: string): Promise<AdminReview[]> {
+  try {
+    const snap = await getDocs(collection(db, 'reviews'));
+    const list = sortByCreatedDesc(
+      snap.docs.map((d) => mapReviewDoc(d.id, d.data() as Record<string, unknown>))
+    );
+    return professionalId
+      ? list.filter((r) => r.professional_id === professionalId)
+      : list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'reviews');
+  }
+}
+
+export async function adminSetReviewEstado(
+  id: string,
+  estado: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'reviews', id), { estado });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `reviews/${id}`);
   }
 }
 
 export async function adminDeleteReview(id: string): Promise<void> {
-  const list = getMockReviews().filter((r) => r.id !== id);
-  setMockReviews(list);
+  try {
+    await deleteDoc(doc(db, 'reviews', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `reviews/${id}`);
+  }
 }
 
 export async function adminListContactLogs(professionalId?: string): Promise<ContactLog[]> {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase.rpc('admin_list_contact_logs', {
-        p_professional_id: professionalId ?? null,
-      });
-      if (!error && data && Array.isArray(data)) return data as ContactLog[];
-    } catch {
-      // fallback
-    }
+  try {
+    const snap = await getDocs(collection(db, 'contact_logs'));
+    const list = sortByCreatedDesc(
+      snap.docs.map((d) => {
+        const r = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          target_type: r.target_type === 'course' ? 'course' : 'professional',
+          professional_id: String(r.professional_id ?? ''),
+          professional_name: String(r.professional_name ?? ''),
+          professional_profession: String(r.professional_profession ?? ''),
+          professional_neighborhood: String(r.professional_neighborhood ?? ''),
+          client_name: String(r.client_name ?? ''),
+          client_phone: String(r.client_phone ?? ''),
+          client_email: String(r.client_email ?? ''),
+          rating_code: String(r.rating_code ?? ''),
+          code_status: r.code_status === 'usado' ? 'usado' : 'activo',
+          verified: Boolean(r.verified),
+          created_at: toIsoDate(r.created_at),
+        } as ContactLog;
+      })
+    );
+    return professionalId
+      ? list.filter((l) => l.professional_id === professionalId)
+      : list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'contact_logs');
   }
-
-  const logs = getStorage<ContactLog[]>('contact_logs', INITIAL_CONTACT_LOGS);
-  return professionalId ? logs.filter((l) => l.professional_id === professionalId) : logs;
 }
 
 export async function adminRegenerateContactCode(contactId: string): Promise<string> {
-  const contacts = getStorage<ContactLog[]>('contact_logs', INITIAL_CONTACT_LOGS);
-  const idx = contacts.findIndex((c) => c.id === contactId);
-  if (idx === -1) throw new Error('Contacto no encontrado');
-  const newCode = generateRatingCode();
-  contacts[idx].rating_code = newCode;
-  contacts[idx].code_status = 'activo';
-  setStorage('contact_logs', contacts);
-  return newCode;
+  try {
+    const logSnap = await getDoc(doc(db, 'contact_logs', contactId));
+    if (!logSnap.exists()) throw new Error('Contacto no encontrado');
+    const log = logSnap.data() as Record<string, unknown>;
+    const oldCode = String(log.rating_code ?? '');
+    const newCode = generateRatingCode();
+
+    const batch = writeBatch(db);
+    if (oldCode) {
+      batch.delete(doc(db, 'rating_codes', oldCode));
+    }
+    batch.set(doc(db, 'rating_codes', newCode), {
+      contact_log_id: contactId,
+      target_type: log.target_type === 'course' ? 'course' : 'professional',
+      target_id: String(log.professional_id ?? ''),
+      target_name: sanitizeStr(log.professional_name, 160),
+      target_profession: sanitizeStr(log.professional_profession, 160),
+      client_name: sanitizeStr(log.client_name, 120),
+      status: 'activo',
+      created_at: serverTimestamp(),
+    });
+    batch.update(doc(db, 'contact_logs', contactId), {
+      rating_code: newCode,
+      code_status: 'activo',
+    });
+
+    await batch.commit();
+    return newCode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `contact_logs/${contactId}`);
+  }
 }
 
 export async function adminReactivateContactCode(contactId: string): Promise<void> {
-  const contacts = getStorage<ContactLog[]>('contact_logs', INITIAL_CONTACT_LOGS);
-  const idx = contacts.findIndex((c) => c.id === contactId);
-  if (idx === -1) throw new Error('Contacto no encontrado');
-  contacts[idx].code_status = 'activo';
-  setStorage('contact_logs', contacts);
+  try {
+    const logSnap = await getDoc(doc(db, 'contact_logs', contactId));
+    if (!logSnap.exists()) throw new Error('Contacto no encontrado');
+    const log = logSnap.data() as Record<string, unknown>;
+    const code = String(log.rating_code ?? '');
+    if (!code) throw new Error('El contacto no tiene código asignado');
+
+    const batch = writeBatch(db);
+    const codeSnap = await getDoc(doc(db, 'rating_codes', code));
+    if (codeSnap.exists()) {
+      batch.update(doc(db, 'rating_codes', code), { status: 'activo' });
+    } else {
+      batch.set(doc(db, 'rating_codes', code), {
+        contact_log_id: contactId,
+        target_type: log.target_type === 'course' ? 'course' : 'professional',
+        target_id: String(log.professional_id ?? ''),
+        target_name: sanitizeStr(log.professional_name, 160),
+        target_profession: sanitizeStr(log.professional_profession, 160),
+        client_name: sanitizeStr(log.client_name, 120),
+        status: 'activo',
+        created_at: serverTimestamp(),
+      });
+    }
+    batch.update(doc(db, 'contact_logs', contactId), { code_status: 'activo' });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `contact_logs/${contactId}`);
+  }
 }
 
 export async function adminDeleteContactLog(id: string): Promise<void> {
-  const logs = getStorage<ContactLog[]>('contact_logs', INITIAL_CONTACT_LOGS).filter((l) => l.id !== id);
-  setStorage('contact_logs', logs);
+  try {
+    const logSnap = await getDoc(doc(db, 'contact_logs', id));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'contact_logs', id));
+    if (logSnap.exists()) {
+      const code = String((logSnap.data() as Record<string, unknown>).rating_code ?? '');
+      if (code) {
+        batch.delete(doc(db, 'rating_codes', code));
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `contact_logs/${id}`);
+  }
 }
-
-// ── Admin Multimedia Removal ──
-
-export type ProfessionalMediaType = 'photo_url' | 'dni_frente_path' | 'dni_dorso_path' | 'foto_matricula_path';
-
-export async function adminDeleteProfessionalMedia(profId: string, mediaType: ProfessionalMediaType): Promise<void> {
-  const profs = getMockProfessionals();
-  const idx = profs.findIndex((p) => p.id === profId);
-  if (idx === -1) throw new Error('Profesional no encontrado');
-  profs[idx][mediaType] = '';
-  setMockProfessionals(profs);
-}
-
-export type AdMediaType = 'imagen_path' | 'link_video';
-
-export async function adminDeleteAdMedia(adId: string, mediaType: AdMediaType): Promise<void> {
-  const ads = getMockAds();
-  const idx = ads.findIndex((a) => a.id === adId);
-  if (idx === -1) throw new Error('Anuncio no encontrado');
-  ads[idx][mediaType] = '';
-  setMockAds(ads);
-}
-
-// ── Private image signed URLs (admin only) ──
 
 export async function getPrivateImageUrl(path: string): Promise<string> {
   if (!path) return '';
-  if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('data:')) {
-    return path;
-  }
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data, error } = await supabase.storage.from('private-docs').createSignedUrl(path, 300);
-      if (!error && data?.signedUrl) return data.signedUrl;
-    } catch {
-      // fallback
-    }
-  }
   return path;
-}
-
-// ── Admin session check ──
-
-export async function getAdminSession() {
-  if (hasValidSupabaseConfig) {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return null;
-      const { data } = await supabase.from('admin_profiles').select('is_admin').eq('user_id', user.id).maybeSingle();
-      if (data?.is_admin) return user;
-    } catch {
-      // fallback
-    }
-  }
-  return getStorage<unknown>('admin_user', null);
 }
