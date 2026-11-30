@@ -1031,7 +1031,32 @@ export function subscribeAdminAuth(
 }
 
 export async function adminSignInWithGoogle(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
+  let cred;
+  try {
+    cred = await signInWithPopup(auth, googleProvider);
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    if (code === 'auth/unauthorized-domain') {
+      const currentHost =
+        typeof window !== 'undefined' ? window.location.hostname : 'este dominio';
+      throw new Error(
+        `El dominio "${currentHost}" no está autorizado en Firebase Authentication. Agregalo en Firebase Console → Authentication → Settings → Authorized domains (proyecto dulcet-safeguard-44cnq) o ingresá desde la URL oficial de la app.`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        'El navegador bloqueó la ventana emergente de Google. Permití los popups para este sitio e intentá nuevamente.'
+      );
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Se cerró la ventana de inicio de sesión antes de completar el acceso.');
+    }
+    throw err;
+  }
+
   const allowed = await checkIsAdminUser(cred.user);
   if (!allowed) {
     const deniedEmail = cred.user.email || 'esta cuenta';
