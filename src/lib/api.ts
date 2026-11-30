@@ -18,6 +18,10 @@ import {
 import {
   onAuthStateChanged,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -1006,19 +1010,47 @@ export async function submitReview(
   }
 }
 
-// ── Admin Authentication (Firebase Google Sign-In) ──
+// ── Admin Authentication (Firebase Google Sign-In & Email/Password) ──
+
+export interface AdminEmailEntry {
+  email: string;
+  added_by: string;
+  created_at: string;
+}
+
+export function isBootstrappedAdminEmail(email?: string | null): boolean {
+  return Boolean(
+    email && email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+  );
+}
+
+function getAuthErrorCode(err: unknown): string {
+  return typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code?: unknown }).code ?? '')
+    : '';
+}
 
 async function checkIsAdminUser(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+  const emailLower = user.email?.trim().toLowerCase() ?? '';
+  if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
     return true;
   }
   try {
     const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    return adminSnap.exists();
+    if (adminSnap.exists()) return true;
   } catch {
-    return false;
+    // Fall through to admin_emails check
   }
+  if (emailLower) {
+    try {
+      const emailSnap = await getDoc(doc(db, 'admin_emails', emailLower));
+      if (emailSnap.exists()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export function subscribeAdminAuth(
@@ -1035,20 +1067,15 @@ export async function adminSignInWithGoogle(): Promise<User> {
   try {
     cred = await signInWithPopup(auth, googleProvider);
   } catch (err: unknown) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: unknown }).code ?? '')
-        : '';
+    const code = getAuthErrorCode(err);
     if (code === 'auth/unauthorized-domain') {
       const currentHost =
         typeof window !== 'undefined' ? window.location.hostname : 'este dominio';
-      throw new Error(
-        `El dominio "${currentHost}" no está autorizado en Firebase Authentication. Agregalo en Firebase Console → Authentication → Settings → Authorized domains (proyecto dulcet-safeguard-44cnq) o ingresá desde la URL oficial de la app.`
-      );
+      throw new Error(`UNAUTHORIZED_DOMAIN:${currentHost}`);
     }
     if (code === 'auth/popup-blocked') {
       throw new Error(
-        'El navegador bloqueó la ventana emergente de Google. Permití los popups para este sitio e intentá nuevamente.'
+        'El navegador bloqueó la ventana emergente de Google. Permití los popups para este sitio o ingresá con Email y contraseña.'
       );
     }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -1062,10 +1089,155 @@ export async function adminSignInWithGoogle(): Promise<User> {
     const deniedEmail = cred.user.email || 'esta cuenta';
     await signOut(auth);
     throw new Error(
-      `La cuenta ${deniedEmail} no tiene permisos de administrador. Ingresá con ${BOOTSTRAPPED_ADMIN_EMAIL}.`
+      `La cuenta ${deniedEmail} no tiene permisos de administrador. Pedile al administrador principal (${BOOTSTRAPPED_ADMIN_EMAIL}) que autorice tu correo en Equipo Admin.`
     );
   }
   return cred.user;
+}
+
+export async function adminSignInWithEmailPassword(
+  email: string,
+  password: string
+): Promise<User> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    throw new Error('Ingresá tu email y contraseña.');
+  }
+
+  let cred;
+  try {
+    cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  } catch (err: unknown) {
+    const code = getAuthErrorCode(err);
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'El ingreso con Email y contraseña aún no está activado en Firebase Console (Authentication → Sign-in method → Email/Password).'
+      );
+    }
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      throw new Error(
+        'Email o contraseña incorrectos. Si es tu primer ingreso con clave, usá la pestaña "Activar clave" o "¿Olvidaste tu contraseña?".'
+      );
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('El formato del email no es válido.');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error('Demasiados intentos fallidos. Esperá unos minutos antes de reintentar.');
+    }
+    throw err;
+  }
+
+  if (!cred.user.emailVerified) {
+    throw new Error('UNVERIFIED_EMAIL');
+  }
+
+  const allowed = await checkIsAdminUser(cred.user);
+  if (!allowed) {
+    await signOut(auth);
+    throw new Error(
+      `La cuenta ${cleanEmail} no está autorizada como administradora. Pedile a ${BOOTSTRAPPED_ADMIN_EMAIL} que agregue tu correo en la pestaña Equipo Admin.`
+    );
+  }
+
+  return cred.user;
+}
+
+export async function adminRegisterWithEmailPassword(
+  email: string,
+  password: string
+): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password || password.length < 6) {
+    throw new Error('Ingresá un email válido y una contraseña de al menos 6 caracteres.');
+  }
+
+  let cred;
+  try {
+    cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  } catch (err: unknown) {
+    const code = getAuthErrorCode(err);
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'El ingreso con Email y contraseña aún no está activado en Firebase Console (Authentication → Sign-in method → Email/Password).'
+      );
+    }
+    if (code === 'auth/email-already-in-use') {
+      throw new Error(
+        'Ese correo ya tiene una cuenta creada. Probá ingresar con tu contraseña o recuperarla con "¿Olvidaste tu contraseña?".'
+      );
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('La contraseña debe tener al menos 6 caracteres.');
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('El formato del correo electrónico no es válido.');
+    }
+    throw err;
+  }
+
+  try {
+    await sendEmailVerification(cred.user);
+  } catch {
+    // Non-fatal if rate-limited right away
+  }
+}
+
+export async function adminResendVerificationEmail(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Iniciá sesión primero para reenviar el correo de verificación.');
+  }
+  await sendEmailVerification(user);
+}
+
+export async function adminRefreshSession(): Promise<User> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('No hay una sesión activa para verificar.');
+  }
+  await user.reload();
+  await user.getIdToken(true);
+  if (!user.emailVerified) {
+    throw new Error('UNVERIFIED_EMAIL');
+  }
+  const allowed = await checkIsAdminUser(user);
+  if (!allowed) {
+    const deniedEmail = user.email || 'esta cuenta';
+    await signOut(auth);
+    throw new Error(
+      `La cuenta ${deniedEmail} no está autorizada como administradora. Pedile a ${BOOTSTRAPPED_ADMIN_EMAIL} que agregue tu correo en Equipo Admin.`
+    );
+  }
+  return user;
+}
+
+export async function adminSendPasswordReset(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new Error('Escribí tu correo electrónico para enviarte el enlace de recuperación.');
+  }
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
+  } catch (err: unknown) {
+    const code = getAuthErrorCode(err);
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'Activá Email/Password en Firebase Console → Authentication → Sign-in method para usar recuperación de clave.'
+      );
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('El formato del correo electrónico no es válido.');
+    }
+    if (code === 'auth/user-not-found') {
+      throw new Error('No existe una cuenta con Email y contraseña para ese correo.');
+    }
+    throw err;
+  }
 }
 
 export async function adminSignOut(): Promise<void> {
@@ -1076,6 +1248,66 @@ export async function getAdminSession(): Promise<User | null> {
   const user = auth.currentUser;
   const allowed = await checkIsAdminUser(user);
   return allowed ? user : null;
+}
+
+export function subscribeAdminEmails(
+  onData: (items: AdminEmailEntry[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'admin_emails'),
+    (snap) => {
+      const items = sortByCreatedDesc(
+        snap.docs.map((d) => {
+          const r = d.data() as Record<string, unknown>;
+          return {
+            email: String(r.email ?? d.id),
+            added_by: String(r.added_by ?? BOOTSTRAPPED_ADMIN_EMAIL),
+            created_at: toIsoDate(r.created_at),
+          };
+        })
+      );
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'admin_emails');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function adminAddAdminEmail(email: string): Promise<void> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized || normalized.length > 160 || !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(normalized)) {
+    throw new Error('Ingresá un correo electrónico válido (ejemplo: colega@gmail.com).');
+  }
+  if (normalized === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    throw new Error('El administrador principal ya tiene acceso permanente.');
+  }
+
+  const addedBy = sanitizeStr(auth.currentUser?.email ?? BOOTSTRAPPED_ADMIN_EMAIL, 160, BOOTSTRAPPED_ADMIN_EMAIL);
+  try {
+    await setDoc(doc(db, 'admin_emails', normalized), {
+      email: normalized,
+      added_by: addedBy,
+      created_at: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `admin_emails/${normalized}`);
+  }
+}
+
+export async function adminRemoveAdminEmail(email: string): Promise<void> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return;
+  try {
+    await deleteDoc(doc(db, 'admin_emails', normalized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `admin_emails/${normalized}`);
+  }
 }
 
 // ── Admin Real-Time Subscriptions ──

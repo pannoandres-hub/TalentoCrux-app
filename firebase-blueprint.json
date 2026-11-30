@@ -236,6 +236,17 @@
         "created_at": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "created_at"]
+    },
+    "AdminEmail": {
+      "title": "AdminEmail",
+      "description": "Authorized administrator email allowlist entry managed by the primary admin",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "added_by": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "added_by", "created_at"]
     }
   },
   "firestore": {
@@ -274,6 +285,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Authorized administrator UIDs"
+    },
+    "/admin_emails/{emailId}": {
+      "schema": { "$ref": "#/entities/AdminEmail" },
+      "description": "Authorized administrator emails managed by the primary admin"
     }
   }
 }

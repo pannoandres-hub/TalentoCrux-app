@@ -12,6 +12,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailDocId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 160
+        && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -29,12 +36,20 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'pannoandresmario@gmail.com';
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'pannoandresmario@gmail.com';
     }
 
     function isAdmin() {
       return isBootstrappedAdmin() || (
-        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        isVerifiedUser() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          || (
+            request.auth.token.email is string
+            && exists(/databases/$(database)/documents/admin_emails/$(request.auth.token.email.lower()))
+          )
+        )
       );
     }
 
@@ -257,6 +272,15 @@ service cloud.firestore {
         && data.created_at is timestamp;
     }
 
+    function isValidAdminEmailShape(emailId, data) {
+      return data.keys().hasAll(['email', 'added_by', 'created_at'])
+        && data.keys().hasOnly(['email', 'added_by', 'created_at'])
+        && isValidEmailDocId(emailId)
+        && data.email is string && data.email == emailId
+        && data.added_by is string && data.added_by.size() >= 3 && data.added_by.size() <= 160
+        && data.created_at is timestamp;
+    }
+
     // ── Collection Rules ──
 
     match /test/connection {
@@ -265,7 +289,7 @@ service cloud.firestore {
 
     match /professionals/{professionalId} {
       allow get: if isValidId(professionalId) && (existing().estado == 'Aprobado' || isAdmin());
-      allow list: if existing().estado == 'Aprobado' || isBootstrappedAdmin();
+      allow list: if existing().estado == 'Aprobado' || isAdmin();
       allow create: if isValidId(professionalId) && isValidProfessionalCreate(professionalId, incoming());
       allow update: if isValidId(professionalId) && isValidProfessionalShape(incoming()) && (
         (
@@ -284,7 +308,7 @@ service cloud.firestore {
 
     match /professional_docs/{professionalId} {
       allow get: if isValidId(professionalId) && isAdmin();
-      allow list: if isBootstrappedAdmin();
+      allow list: if isAdmin();
       allow create: if isValidId(professionalId)
         && isValidProfessionalDocsShape(incoming())
         && incoming().created_at == request.time
@@ -298,7 +322,7 @@ service cloud.firestore {
 
     match /courses/{courseId} {
       allow get: if isValidId(courseId) && (existing().estado == 'Activo' || isAdmin());
-      allow list: if existing().estado == 'Activo' || isBootstrappedAdmin();
+      allow list: if existing().estado == 'Activo' || isAdmin();
       allow create: if isValidId(courseId) && isValidCourseCreate(courseId, incoming());
       allow update: if isValidId(courseId) && isValidCourseShape(incoming()) && (
         (
@@ -317,7 +341,7 @@ service cloud.firestore {
 
     match /ads/{adId} {
       allow get: if isValidId(adId) && (existing().estado == 'Activo' || isAdmin());
-      allow list: if existing().estado == 'Activo' || isBootstrappedAdmin();
+      allow list: if existing().estado == 'Activo' || isAdmin();
       allow create: if isValidId(adId) && isValidAdCreate(adId, incoming());
       allow update: if isValidId(adId) && isValidAdShape(incoming()) && (
         (
@@ -336,7 +360,7 @@ service cloud.firestore {
 
     match /plans/{planId} {
       allow get: if isValidId(planId) && (existing().activo == true || isAdmin());
-      allow list: if existing().activo == true || isBootstrappedAdmin();
+      allow list: if existing().activo == true || isAdmin();
       allow create: if isValidId(planId) && isAdmin() && isValidPlanShape(planId, incoming());
       allow update: if isValidId(planId) && isAdmin() && isValidPlanShape(planId, incoming());
       allow delete: if isValidId(planId) && isAdmin();
@@ -344,7 +368,7 @@ service cloud.firestore {
 
     match /contact_logs/{contactLogId} {
       allow get: if isValidId(contactLogId) && isAdmin();
-      allow list: if isBootstrappedAdmin();
+      allow list: if isAdmin();
       allow create: if isValidId(contactLogId)
         && isValidContactLogShape(incoming())
         && incoming().id == contactLogId
@@ -369,7 +393,7 @@ service cloud.firestore {
 
     match /rating_codes/{codeId} {
       allow get: if isValidId(codeId);
-      allow list: if isBootstrappedAdmin();
+      allow list: if isAdmin();
       allow create: if isValidId(codeId)
         && isValidRatingCodeShape(codeId, incoming())
         && incoming().created_at == request.time
@@ -396,7 +420,7 @@ service cloud.firestore {
 
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId) && (existing().estado == 'Aprobado' || isAdmin());
-      allow list: if existing().estado == 'Aprobado' || isBootstrappedAdmin();
+      allow list: if existing().estado == 'Aprobado' || isAdmin();
       allow create: if isValidId(reviewId)
         && isValidReviewShape(incoming())
         && incoming().id == reviewId
@@ -426,6 +450,23 @@ service cloud.firestore {
       allow create: if isValidId(adminId) && isBootstrappedAdmin() && isValidAdminShape(incoming()) && incoming().created_at == request.time;
       allow update: if isValidId(adminId) && isBootstrappedAdmin() && isValidAdminShape(incoming()) && incoming().created_at == existing().created_at;
       allow delete: if isValidId(adminId) && isBootstrappedAdmin();
+    }
+
+    match /admin_emails/{emailId} {
+      allow get: if isValidEmailDocId(emailId) && isVerifiedUser() && (
+        (request.auth.token.email is string && request.auth.token.email.lower() == emailId)
+        || isBootstrappedAdmin()
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidEmailDocId(emailId)
+        && isBootstrappedAdmin()
+        && isValidAdminEmailShape(emailId, incoming())
+        && incoming().created_at == request.time;
+      allow update: if isValidEmailDocId(emailId)
+        && isBootstrappedAdmin()
+        && isValidAdminEmailShape(emailId, incoming())
+        && incoming().created_at == existing().created_at;
+      allow delete: if isValidEmailDocId(emailId) && isBootstrappedAdmin();
     }
   }
 }

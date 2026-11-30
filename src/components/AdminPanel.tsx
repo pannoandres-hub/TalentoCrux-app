@@ -5,12 +5,14 @@ import {
   ChevronLeft, Users, Megaphone, MessageSquare, ShieldCheck,
   FileText, X, Save, Copy, Check, GraduationCap, ExternalLink, Link2,
   PhoneCall, MessageCircle, Clock, Filter, Search, User, RotateCcw,
-  Plus, Mail, Radio
+  Plus, Mail, Radio, KeyRound, Lock, RefreshCw, UserCheck
 } from 'lucide-react';
 import {
-  adminSignInWithGoogle, adminSignOut, subscribeAdminAuth,
+  adminSignInWithGoogle, adminSignInWithEmailPassword, adminRegisterWithEmailPassword,
+  adminResendVerificationEmail, adminRefreshSession, adminSendPasswordReset,
+  adminSignOut, subscribeAdminAuth,
   subscribeAdminProfessionals, subscribeAdminCourses, subscribeAdminAds,
-  subscribeAdminContactLogs, subscribeAdminReviews,
+  subscribeAdminContactLogs, subscribeAdminReviews, subscribeAdminEmails,
   adminGetProfessionalDocs,
   adminSetProfessionalEstado, adminUpdateProfessional, adminDeleteProfessional,
   adminSetCourseEstado, adminUpdateCourse, adminDeleteCourse,
@@ -18,15 +20,16 @@ import {
   adminSetReviewEstado, adminDeleteReview, adminDeleteContactLog,
   adminRegenerateContactCode, adminReactivateContactCode, adminDeleteProfessionalMedia, adminDeleteAdMedia,
   adminCreateProfessional, adminCreateCourse, adminCreateAd,
+  adminAddAdminEmail, adminRemoveAdminEmail, isBootstrappedAdminEmail,
   getProfessionalReviewUrl, BOOTSTRAPPED_ADMIN_EMAIL,
   type AdminProfessional, type AdminAd, type AdminReview, type ContactLog,
-  type ProfessionalMediaType,
+  type ProfessionalMediaType, type AdminEmailEntry,
 } from '@/lib/api';
 import type { Course, CategoryId } from '@/types';
 import { NEIGHBORHOODS, CATEGORIES } from '@/types';
 import { FileUpload } from '@/components/FileUpload';
 
-type Tab = 'professionals' | 'contacts' | 'courses' | 'ads' | 'reviews';
+type Tab = 'professionals' | 'contacts' | 'courses' | 'ads' | 'reviews' | 'team';
 
 export function AdminPanel({ onExit }: { onExit: () => void }) {
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -56,6 +59,12 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
   const [reviews, setReviews] = useState<AdminReview[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
+
+  const [adminEmails, setAdminEmails] = useState<AdminEmailEntry[]>([]);
+  const [adminEmailsLoading, setAdminEmailsLoading] = useState(true);
+  const [adminEmailsError, setAdminEmailsError] = useState<string | null>(null);
+
+  const isPrimaryAdmin = isBootstrappedAdminEmail(currentAdminEmail);
 
   useEffect(() => {
     const unsub = subscribeAdminAuth((user, isAdmin) => {
@@ -140,14 +149,34 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
       }
     );
 
+    let unsubEmails: (() => void) | null = null;
+    if (isPrimaryAdmin) {
+      setAdminEmailsLoading(true);
+      unsubEmails = subscribeAdminEmails(
+        (data) => {
+          setAdminEmails(data);
+          setAdminEmailsError(null);
+          setAdminEmailsLoading(false);
+        },
+        (err) => {
+          setAdminEmailsError(err.message);
+          setAdminEmailsLoading(false);
+        }
+      );
+    } else {
+      setAdminEmails([]);
+      setAdminEmailsLoading(false);
+    }
+
     return () => {
       unsubProfs();
       unsubCourses();
       unsubAds();
       unsubContacts();
       unsubReviews();
+      unsubEmails?.();
     };
-  }, [authed]);
+  }, [authed, isPrimaryAdmin]);
 
   const pendingProfsCount = useMemo(
     () => professionals.filter((p) => p.estado === 'Pendiente').length,
@@ -178,9 +207,16 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
     }
   };
 
+  const handleAuthSuccess = (email: string) => {
+    setCurrentAdminEmail(email || BOOTSTRAPPED_ADMIN_EMAIL);
+    setLoginError(null);
+    setAuthed(true);
+  };
+
   const handleLogout = async () => {
     await adminSignOut();
     setAuthed(false);
+    setTab('professionals');
   };
 
   if (checking) {
@@ -197,6 +233,7 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
         loginError={loginError}
         loggingIn={loggingIn}
         onGoogleLogin={handleGoogleLogin}
+        onAuthSuccess={handleAuthSuccess}
         onExit={onExit}
       />
     );
@@ -275,6 +312,15 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
             icon={<MessageSquare className="w-4 h-4" />}
             label="Opiniones"
           />
+          {isPrimaryAdmin && (
+            <TabBtn
+              active={tab === 'team'}
+              onClick={() => setTab('team')}
+              icon={<UserCheck className="w-4 h-4" />}
+              label="Equipo Admin"
+              badge={adminEmails.length}
+            />
+          )}
         </div>
       </nav>
 
@@ -294,24 +340,143 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
         {tab === 'reviews' && (
           <ReviewsTab list={reviews} loading={reviewsLoading} error={reviewsError} />
         )}
+        {tab === 'team' && isPrimaryAdmin && (
+          <AdminTeamTab
+            list={adminEmails}
+            loading={adminEmailsLoading}
+            error={adminEmailsError}
+            primaryEmail={currentAdminEmail}
+          />
+        )}
       </main>
     </div>
   );
 }
 
-// ── Login Screen (Firebase Google Auth) ──
+// ── Login Screen (Firebase Google Sign-In & Email/Password) ──
 
 function LoginScreen({
   loginError,
   loggingIn,
   onGoogleLogin,
+  onAuthSuccess,
   onExit,
 }: {
   loginError: string | null;
   loggingIn: boolean;
   onGoogleLogin: () => void;
+  onAuthSuccess: (email: string) => void;
   onExit: () => void;
 }) {
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localSuccess, setLocalSuccess] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const rawError = localError || loginError;
+  const unauthorizedHost = rawError?.startsWith('UNAUTHORIZED_DOMAIN:')
+    ? rawError.replace('UNAUTHORIZED_DOMAIN:', '')
+    : null;
+  const displayError = unauthorizedHost ? null : rawError;
+  const currentHost =
+    typeof window !== 'undefined' ? window.location.hostname : '';
+
+  const handleCopyDomain = async (domain: string) => {
+    try {
+      await navigator.clipboard.writeText(domain);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    setLocalSuccess(null);
+    setEmailBusy(true);
+    try {
+      if (authMode === 'login') {
+        const user = await adminSignInWithEmailPassword(email, password);
+        onAuthSuccess(user.email || email);
+      } else {
+        await adminRegisterWithEmailPassword(email, password);
+        setNeedsVerification(true);
+        setLocalSuccess(
+          'Cuenta creada. Revisá tu casilla (y spam), hacé clic en el enlace de verificación y luego tocá "Ya verifiqué mi correo".'
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error de autenticación';
+      if (msg === 'UNVERIFIED_EMAIL') {
+        setNeedsVerification(true);
+        setLocalError(null);
+      } else {
+        setLocalError(msg);
+      }
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    setLocalError(null);
+    setLocalSuccess(null);
+    setEmailBusy(true);
+    try {
+      await adminSendPasswordReset(email);
+      setLocalSuccess(
+        `Te enviamos un enlace para restablecer tu contraseña a ${email.trim().toLowerCase()}.`
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'No se pudo enviar el correo');
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setLocalError(null);
+    setLocalSuccess(null);
+    setEmailBusy(true);
+    try {
+      await adminResendVerificationEmail();
+      setLocalSuccess('Correo de verificación reenviado. Revisá tu bandeja de entrada o spam.');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'No se pudo reenviar el correo');
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleCheckVerified = async () => {
+    setLocalError(null);
+    setLocalSuccess(null);
+    setEmailBusy(true);
+    try {
+      const user = await adminRefreshSession();
+      setNeedsVerification(false);
+      onAuthSuccess(user.email || email);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al verificar sesión';
+      if (msg === 'UNVERIFIED_EMAIL') {
+        setLocalError(
+          'Tu correo todavía figura sin verificar. Abrí el enlace del email que te enviamos y volvé a tocar este botón.'
+        );
+      } else {
+        setNeedsVerification(false);
+        setLocalError(msg);
+      }
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
@@ -321,39 +486,253 @@ function LoginScreen({
           <p className="text-xs text-slate-400 mt-1">TalentoCrux · Gestión CABA en la nube</p>
         </div>
 
-        <div className="p-6 space-y-5">
-          {loginError && (
-            <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200">
-              <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
-              <p className="text-xs text-red-600">{loginError}</p>
+        <div className="p-6 space-y-4">
+          {unauthorizedHost && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                <div className="text-xs text-amber-900 space-y-1">
+                  <p className="font-bold">Falta autorizar este dominio para Google</p>
+                  <p className="leading-relaxed text-amber-800">
+                    Para usar <strong>Ingresar con Google</strong> desde este sitio, agregá este dominio en{' '}
+                    <strong>Firebase Console → Authentication → Settings → Authorized domains</strong> (proyecto{' '}
+                    <code className="font-mono font-bold">dulcet-safeguard-44cnq</code>):
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-amber-200">
+                <code className="text-xs font-mono font-bold text-slate-800 truncate">
+                  {unauthorizedHost}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => handleCopyDomain(unauthorizedHost)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-bold flex-shrink-0"
+                >
+                  {copiedDomain ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedDomain ? 'Copiado' : 'Copiar'}
+                </button>
+              </div>
+              <p className="text-[11px] text-amber-800">
+                Mientras tanto, también podés ingresar aquí abajo con <strong>Email y contraseña</strong>.
+              </p>
             </div>
           )}
 
-          <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-100 space-y-1.5 text-xs text-slate-600">
-            <p className="font-bold text-slate-800">Acceso seguro con Google</p>
-            <p className="leading-relaxed">
-              Iniciá sesión con tu cuenta de Google autorizada (<strong>{BOOTSTRAPPED_ADMIN_EMAIL}</strong>) para revisar nuevos registros en tiempo real y aprobar profesionales, cursos y anuncios.
-            </p>
-          </div>
+          {displayError && (
+            <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200">
+              <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-red-600 leading-relaxed">{displayError}</p>
+            </div>
+          )}
 
-          <button
-            type="button"
-            onClick={onGoogleLogin}
-            disabled={loggingIn}
-            className="w-full py-3 px-4 rounded-xl bg-blue-700 text-white text-sm font-bold hover:bg-blue-800 active:scale-95 transition-all disabled:opacity-60 flex items-center justify-center gap-2.5 shadow-md shadow-blue-200"
-          >
-            {loggingIn ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Verificando cuenta…
-              </>
-            ) : (
-              <>
-                <ShieldCheck className="w-4 h-4" />
-                Ingresar con Google
-              </>
-            )}
-          </button>
+          {localSuccess && (
+            <div className="flex items-start gap-2 p-3 rounded-lg bg-green-50 border border-green-200">
+              <CheckCircle2 className="w-4 h-4 text-green-600 flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-green-800 leading-relaxed">{localSuccess}</p>
+            </div>
+          )}
+
+          {needsVerification ? (
+            <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 space-y-3">
+              <div className="flex items-start gap-2">
+                <Mail className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
+                <div className="text-xs text-slate-700 space-y-1">
+                  <p className="font-bold text-slate-900">Verificá tu correo para entrar</p>
+                  <p className="leading-relaxed">
+                    Por seguridad, Firebase requiere confirmar tu email una única vez antes de habilitar el acceso de administrador.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleCheckVerified}
+                  disabled={emailBusy}
+                  className="w-full py-2.5 px-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                >
+                  {emailBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  Ya verifiqué mi correo, entrar
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResendVerification}
+                    disabled={emailBusy}
+                    className="flex-1 py-2 px-3 rounded-lg bg-white border border-blue-200 hover:bg-blue-100/50 text-blue-700 text-xs font-semibold disabled:opacity-60"
+                  >
+                    Reenviar enlace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await adminSignOut();
+                      setNeedsVerification(false);
+                      setLocalError(null);
+                      setLocalSuccess(null);
+                    }}
+                    className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold"
+                  >
+                    Volver
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalError(null);
+                  setLocalSuccess(null);
+                  onGoogleLogin();
+                }}
+                disabled={loggingIn || emailBusy}
+                className="w-full py-3 px-4 rounded-xl bg-blue-700 text-white text-sm font-bold hover:bg-blue-800 active:scale-95 transition-all disabled:opacity-60 flex items-center justify-center gap-2.5 shadow-md shadow-blue-200"
+              >
+                {loggingIn ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Verificando cuenta…
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    Ingresar con Google
+                  </>
+                )}
+              </button>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="flex-shrink mx-3 text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                  o con email y contraseña
+                </span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
+
+              <div className="flex rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('login');
+                    setLocalError(null);
+                    setLocalSuccess(null);
+                  }}
+                  className={`flex-1 py-1.5 rounded-md text-xs font-bold transition-colors ${
+                    authMode === 'login'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  Ingresar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('register');
+                    setLocalError(null);
+                    setLocalSuccess(null);
+                  }}
+                  className={`flex-1 py-1.5 rounded-md text-xs font-bold transition-colors ${
+                    authMode === 'register'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  Activar clave
+                </button>
+              </div>
+
+              <form onSubmit={handleEmailSubmit} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Correo administrador autorizado
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={BOOTSTRAPPED_ADMIN_EMAIL}
+                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Contraseña
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Mínimo 6 caracteres"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={emailBusy || loggingIn}
+                  className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold transition-all disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  {emailBusy ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Procesando…
+                    </>
+                  ) : authMode === 'login' ? (
+                    <>
+                      <KeyRound className="w-4 h-4" />
+                      Entrar con Email y contraseña
+                    </>
+                  ) : (
+                    <>
+                      <KeyRound className="w-4 h-4" />
+                      Crear clave y verificar email
+                    </>
+                  )}
+                </button>
+
+                {authMode === 'login' && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleResetPassword}
+                      disabled={emailBusy}
+                      className="text-[11px] font-semibold text-blue-700 hover:underline disabled:opacity-60"
+                    >
+                      ¿Olvidaste tu contraseña?
+                    </button>
+                  </div>
+                )}
+              </form>
+
+              {currentHost && (
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span className="truncate">
+                    Dominio actual: <strong className="text-slate-600 font-mono">{currentHost}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyDomain(currentHost)}
+                    className="text-blue-600 hover:underline font-semibold flex-shrink-0"
+                  >
+                    {copiedDomain ? 'Copiado' : 'Copiar'}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
 
           <div className="flex justify-center pt-1">
             <button
@@ -3049,6 +3428,219 @@ function ReviewsTab({
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── Admin Team Tab (Multi-Admin Allowlist & Hosting Guide) ──
+
+function AdminTeamTab({
+  list,
+  loading,
+  error,
+  primaryEmail,
+}: {
+  list: AdminEmailEntry[];
+  loading: boolean;
+  error: string | null;
+  primaryEmail: string;
+}) {
+  const [newEmail, setNewEmail] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
+
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  const handleAddEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    setSaving(true);
+    try {
+      await adminAddAdminEmail(newEmail);
+      setNotice({
+        type: 'success',
+        text: `Se autorizó a ${newEmail.trim().toLowerCase()} para ingresar al Panel Admin.`,
+      });
+      setNewEmail('');
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'No se pudo agregar el correo',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCopyHost = async () => {
+    if (!currentHost) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedHost(true);
+      setTimeout(() => setCopiedHost(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">Equipo Administrador y Dominios</h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Autorizá otros correos electrónicos para administrar TalentoCrux con Google o con Email y contraseña.
+        </p>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          className={`flex items-start gap-2 p-3 rounded-lg border text-xs ${
+            notice.type === 'success'
+              ? 'bg-green-50 border-green-200 text-green-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          {notice.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          ) : (
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          )}
+          <span>{notice.text}</span>
+        </div>
+      )}
+
+      {/* Primary admin card */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center flex-shrink-0">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <p className="text-sm font-bold text-slate-900">{primaryEmail}</p>
+              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
+                Administrador principal
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              Acceso permanente y único habilitado para agregar o quitar otros administradores.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Add new admin email */}
+      <form
+        onSubmit={handleAddEmail}
+        className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-sm"
+      >
+        <h3 className="text-sm font-bold text-slate-900">Autorizar nuevo correo administrador</h3>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1">
+            <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="email"
+              required
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="Ej: socio@gmail.com"
+              className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-4 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+          >
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            Autorizar correo
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Luego esa persona podrá entrar con <strong>Google</strong> o usando la pestaña <strong>Activar clave</strong> con ese mismo correo verificado.
+        </p>
+      </form>
+
+      {/* Authorized secondary admins list */}
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+        <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900">
+            Correos autorizados ({list.length})
+          </h3>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-10">
+            <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
+          </div>
+        ) : list.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-400">
+            Todavía no agregaste otros correos administradores.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {list.map((entry) => (
+              <div
+                key={entry.email}
+                className="px-4 py-3 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-800 truncate">{entry.email}</p>
+                  <p className="text-[11px] text-slate-400">
+                    Autorizado por {entry.added_by} ·{' '}
+                    {new Date(entry.created_at).toLocaleDateString('es-AR')}
+                  </p>
+                </div>
+                <ConfirmActionBtn
+                  icon={<Trash2 className="w-3.5 h-3.5" />}
+                  label="Revocar"
+                  onConfirm={() => adminRemoveAdminEmail(entry.email)}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Firebase Console checklist for Netlify / Vercel */}
+      <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5 text-xs text-amber-900">
+        <p className="font-bold">Configuración única en Firebase Console (Netlify / Vercel)</p>
+        <ol className="list-decimal pl-4 space-y-1.5 text-amber-800 leading-relaxed">
+          <li>
+            Para <strong>Ingresar con Google</strong> desde un sitio externo, agregá el dominio de Netlify o Vercel en{' '}
+            <strong>Firebase Console → Authentication → Settings → Authorized domains</strong> (proyecto{' '}
+            <code className="font-mono font-bold">dulcet-safeguard-44cnq</code>).
+          </li>
+          <li>
+            Para <strong>Email y contraseña</strong>, activá el proveedor en{' '}
+            <strong>Firebase Console → Authentication → Sign-in method → Email/Password</strong>.
+          </li>
+        </ol>
+        {currentHost && (
+          <div className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-amber-200">
+            <span className="text-[11px] text-slate-600 truncate">
+              Dominio actual: <strong className="font-mono text-slate-900">{currentHost}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={handleCopyHost}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-bold flex-shrink-0"
+            >
+              {copiedHost ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              {copiedHost ? 'Copiado' : 'Copiar dominio'}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
