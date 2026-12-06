@@ -27,20 +27,5 @@
       "type": "image/png",
       "purpose": "maskable"
     }
-  ],
-  "shortcuts": [
-    {
-      "name": "Panel Administrador",
-      "short_name": "Admin",
-      "description": "Abrir el Panel de Administración de TalentoCrux",
-      "url": "/admin.html",
-      "icons": [
-        {
-          "src": "/admin-192x192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
-    }
   ]
 }

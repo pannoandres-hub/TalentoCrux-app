@@ -17,7 +17,7 @@ export function PWAInstallButton({ variant = 'header', className }: PWAInstallBu
   }
 
   const handleAdminRedirect = () => {
-    window.location.assign('/admin.html');
+    window.location.assign('/admin/');
   };
 
   if (variant === 'admin-card') {

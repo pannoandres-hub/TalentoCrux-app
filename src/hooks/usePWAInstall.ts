@@ -39,9 +39,10 @@ export function usePWAInstall() {
 
   const isAdminEntry =
     typeof window !== 'undefined' &&
-    (window.location.pathname === '/admin.html' ||
-      window.location.pathname === '/admin' ||
-      window.location.pathname === '/admin/');
+    (window.location.pathname === '/admin' ||
+      window.location.pathname === '/admin/' ||
+      window.location.pathname.startsWith('/admin/') ||
+      import.meta.env.VITE_BUILD_TARGET === 'admin');
 
   useEffect(() => {
     setDeferredPrompt(capturedPrompt);

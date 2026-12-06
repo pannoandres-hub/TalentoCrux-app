@@ -1089,7 +1089,7 @@ export async function adminSignInWithGoogle(): Promise<User> {
     const deniedEmail = cred.user.email || 'esta cuenta';
     await signOut(auth);
     throw new Error(
-      `La cuenta ${deniedEmail} no tiene permisos de administrador. Pedile al administrador principal (${BOOTSTRAPPED_ADMIN_EMAIL}) que autorice tu correo en Equipo Admin.`
+      `La cuenta ${deniedEmail} no tiene permisos de administrador. Solicitá al administrador principal que autorice tu correo en Equipo Admin.`
     );
   }
   return cred.user;
@@ -1140,7 +1140,7 @@ export async function adminSignInWithEmailPassword(
   if (!allowed) {
     await signOut(auth);
     throw new Error(
-      `La cuenta ${cleanEmail} no está autorizada como administradora. Pedile a ${BOOTSTRAPPED_ADMIN_EMAIL} que agregue tu correo en la pestaña Equipo Admin.`
+      `La cuenta ${cleanEmail} no está autorizada como administradora. Solicitá al administrador principal que agregue tu correo en la pestaña Equipo Admin.`
     );
   }
 
@@ -1210,7 +1210,7 @@ export async function adminRefreshSession(): Promise<User> {
     const deniedEmail = user.email || 'esta cuenta';
     await signOut(auth);
     throw new Error(
-      `La cuenta ${deniedEmail} no está autorizada como administradora. Pedile a ${BOOTSTRAPPED_ADMIN_EMAIL} que agregue tu correo en Equipo Admin.`
+      `La cuenta ${deniedEmail} no está autorizada como administradora. Solicitá al administrador principal que agregue tu correo en la pestaña Equipo Admin.`
     );
   }
   return user;

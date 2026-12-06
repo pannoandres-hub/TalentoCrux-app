@@ -12,7 +12,6 @@ import { AdCard } from '@/components/AdCard';
 import { InterstitialAd } from '@/components/InterstitialAd';
 import { LegalPage } from '@/components/LegalPage';
 import { ReviewPage } from '@/components/ReviewPage';
-import { AdminPanel } from '@/components/AdminPanel';
 import {
   fetchProfessionals,
   fetchAds,
@@ -25,21 +24,12 @@ import {
 import type { CategoryId, Professional, Ad, Course } from '@/types';
 import { SearchX, Loader2, AlertCircle, FileText, ShieldCheck } from 'lucide-react';
 
-type View = 'home' | 'courses' | 'legal' | 'review' | 'admin';
+type View = 'home' | 'courses' | 'legal' | 'review';
 
 function resolveRouteState(): { view: View; reviewToken: string } {
   if (typeof window === 'undefined') return { view: 'home', reviewToken: '' };
-  const pathname = window.location.pathname;
   const hash = window.location.hash.replace('#', '');
 
-  if (
-    pathname === '/admin' ||
-    pathname === '/admin/' ||
-    pathname === '/admin.html' ||
-    hash === '/admin'
-  ) {
-    return { view: 'admin', reviewToken: '' };
-  }
   if (hash === '/terminos') return { view: 'legal', reviewToken: '' };
   if (hash === '/cursos') return { view: 'courses', reviewToken: '' };
   if (hash.startsWith('/calificar/')) {
@@ -90,21 +80,8 @@ export default function App() {
   }, []);
 
   const navigateTo = (v: View) => {
-    const onAdminPath =
-      window.location.pathname === '/admin.html' ||
-      window.location.pathname === '/admin' ||
-      window.location.pathname === '/admin/';
-
-    if (onAdminPath && v !== 'admin') {
-      const targetHash =
-        v === 'legal' ? '#/terminos' : v === 'courses' ? '#/cursos' : '';
-      window.location.assign(`/${targetHash}`);
-      return;
-    }
-
     if (v === 'legal') window.location.hash = '/terminos';
     else if (v === 'courses') window.location.hash = '/cursos';
-    else if (v === 'admin') window.location.hash = '/admin';
     else window.location.hash = '';
     setView(v);
   };
@@ -284,11 +261,6 @@ export default function App() {
       </div>
     </footer>
   );
-
-  // ── Admin view ──
-  if (view === 'admin') {
-    return <AdminPanel onExit={() => navigateTo('home')} />;
-  }
 
   // ── Review view ──
   if (view === 'review') {

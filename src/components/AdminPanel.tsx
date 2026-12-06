@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import {
   LogOut, Loader2, AlertCircle, CheckCircle2, XCircle, Pause, Play,
   Trash2, Edit3, Star, Eye, Image as ImageIcon,
-  ChevronLeft, Users, Megaphone, MessageSquare, ShieldCheck,
+  Users, Megaphone, MessageSquare, ShieldCheck,
   FileText, X, Save, Copy, Check, GraduationCap, ExternalLink, Link2,
   PhoneCall, MessageCircle, Clock, Filter, Search, User, RotateCcw,
   Plus, Mail, Radio, KeyRound, Lock, RefreshCw, UserCheck
@@ -21,7 +21,7 @@ import {
   adminRegenerateContactCode, adminReactivateContactCode, adminDeleteProfessionalMedia, adminDeleteAdMedia,
   adminCreateProfessional, adminCreateCourse, adminCreateAd,
   adminAddAdminEmail, adminRemoveAdminEmail, isBootstrappedAdminEmail,
-  getProfessionalReviewUrl, BOOTSTRAPPED_ADMIN_EMAIL,
+  getProfessionalReviewUrl,
   type AdminProfessional, type AdminAd, type AdminReview, type ContactLog,
   type ProfessionalMediaType, type AdminEmailEntry,
 } from '@/lib/api';
@@ -32,13 +32,13 @@ import { PWAInstallButton } from '@/components/PWAInstallButton';
 
 type Tab = 'professionals' | 'contacts' | 'courses' | 'ads' | 'reviews' | 'team';
 
-export function AdminPanel({ onExit }: { onExit: () => void }) {
+export function AdminPanel({ onExit }: { onExit?: () => void }) {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
   const [authed, setAuthed] = useState(false);
   const [checking, setChecking] = useState(true);
   const [tab, setTab] = useState<Tab>('professionals');
-  const [currentAdminEmail, setCurrentAdminEmail] = useState(BOOTSTRAPPED_ADMIN_EMAIL);
+  const [currentAdminEmail, setCurrentAdminEmail] = useState('');
 
   // Real-time cloud collections
   const [professionals, setProfessionals] = useState<AdminProfessional[]>([]);
@@ -71,10 +71,11 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
     const unsub = subscribeAdminAuth((user, isAdmin) => {
       if (user && isAdmin) {
         setAuthed(true);
-        setCurrentAdminEmail(user.email || BOOTSTRAPPED_ADMIN_EMAIL);
+        setCurrentAdminEmail(user.email || '');
         setLoginError(null);
       } else {
         setAuthed(false);
+        setCurrentAdminEmail('');
       }
       setChecking(false);
     });
@@ -197,7 +198,7 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
     setLoggingIn(true);
     try {
       const user = await adminSignInWithGoogle();
-      setCurrentAdminEmail(user.email || BOOTSTRAPPED_ADMIN_EMAIL);
+      setCurrentAdminEmail(user.email || '');
       setAuthed(true);
     } catch (err) {
       setLoginError(
@@ -209,7 +210,7 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
   };
 
   const handleAuthSuccess = (email: string) => {
-    setCurrentAdminEmail(email || BOOTSTRAPPED_ADMIN_EMAIL);
+    setCurrentAdminEmail(email || '');
     setLoginError(null);
     setAuthed(true);
   };
@@ -217,6 +218,7 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
   const handleLogout = async () => {
     await adminSignOut();
     setAuthed(false);
+    setCurrentAdminEmail('');
     setTab('professionals');
   };
 
@@ -268,13 +270,25 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
               <LogOut className="w-4 h-4" />
               <span className="hidden sm:inline">Cerrar sesión</span>
             </button>
-            <button
-              onClick={onExit}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold transition-colors"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              <span>Ver sitio</span>
-            </button>
+            {onExit ? (
+              <button
+                onClick={onExit}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold transition-colors"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Ver sitio</span>
+              </button>
+            ) : (
+              <a
+                href="/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold transition-colors"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Ver sitio</span>
+              </a>
+            )}
           </div>
         </div>
       </header>
@@ -368,7 +382,7 @@ function LoginScreen({
   loggingIn: boolean;
   onGoogleLogin: () => void;
   onAuthSuccess: (email: string) => void;
-  onExit: () => void;
+  onExit?: () => void;
 }) {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -656,9 +670,10 @@ function LoginScreen({
                     <input
                       type="email"
                       required
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder={BOOTSTRAPPED_ADMIN_EMAIL}
+                      placeholder="tu@correo.com"
                       className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
                     />
                   </div>
@@ -674,6 +689,7 @@ function LoginScreen({
                       type="password"
                       required
                       minLength={6}
+                      autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Mínimo 6 caracteres"
@@ -739,13 +755,25 @@ function LoginScreen({
           <PWAInstallButton variant="admin-card" />
 
           <div className="flex justify-center pt-1">
-            <button
-              type="button"
-              onClick={onExit}
-              className="text-xs text-slate-400 hover:text-slate-600 font-semibold"
-            >
-              ← Volver al sitio
-            </button>
+            {onExit ? (
+              <button
+                type="button"
+                onClick={onExit}
+                className="text-xs text-slate-400 hover:text-slate-600 font-semibold"
+              >
+                ← Volver al sitio
+              </button>
+            ) : (
+              <a
+                href="/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-600 font-semibold"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Abrir sitio público
+              </a>
+            )}
           </div>
         </div>
       </div>
