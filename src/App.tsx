@@ -27,9 +27,30 @@ import { SearchX, Loader2, AlertCircle, FileText, ShieldCheck } from 'lucide-rea
 
 type View = 'home' | 'courses' | 'legal' | 'review' | 'admin';
 
+function resolveRouteState(): { view: View; reviewToken: string } {
+  if (typeof window === 'undefined') return { view: 'home', reviewToken: '' };
+  const pathname = window.location.pathname;
+  const hash = window.location.hash.replace('#', '');
+
+  if (
+    pathname === '/admin' ||
+    pathname === '/admin/' ||
+    pathname === '/admin.html' ||
+    hash === '/admin'
+  ) {
+    return { view: 'admin', reviewToken: '' };
+  }
+  if (hash === '/terminos') return { view: 'legal', reviewToken: '' };
+  if (hash === '/cursos') return { view: 'courses', reviewToken: '' };
+  if (hash.startsWith('/calificar/')) {
+    return { view: 'review', reviewToken: hash.replace('/calificar/', '') };
+  }
+  return { view: 'home', reviewToken: '' };
+}
+
 export default function App() {
-  const [view, setView] = useState<View>('home');
-  const [reviewToken, setReviewToken] = useState('');
+  const [view, setView] = useState<View>(() => resolveRouteState().view);
+  const [reviewToken, setReviewToken] = useState(() => resolveRouteState().reviewToken);
 
   // Modals
   const [registerOpen, setRegisterOpen] = useState(false);
@@ -56,22 +77,12 @@ export default function App() {
   const [neighborhood, setNeighborhood] = useState('Todos los barrios');
   const [activeCategory, setActiveCategory] = useState<CategoryId | null>(null);
 
-  // Hash-based routing
+  // Hash & path-based routing
   useEffect(() => {
     const checkRoute = () => {
-      const hash = window.location.hash.replace('#', '');
-      if (hash === '/terminos') {
-        setView('legal');
-      } else if (hash === '/cursos') {
-        setView('courses');
-      } else if (hash === '/admin') {
-        setView('admin');
-      } else if (hash.startsWith('/calificar/')) {
-        setReviewToken(hash.replace('/calificar/', ''));
-        setView('review');
-      } else {
-        setView('home');
-      }
+      const next = resolveRouteState();
+      setView(next.view);
+      setReviewToken(next.reviewToken);
     };
     checkRoute();
     window.addEventListener('hashchange', checkRoute);
@@ -79,6 +90,18 @@ export default function App() {
   }, []);
 
   const navigateTo = (v: View) => {
+    const onAdminPath =
+      window.location.pathname === '/admin.html' ||
+      window.location.pathname === '/admin' ||
+      window.location.pathname === '/admin/';
+
+    if (onAdminPath && v !== 'admin') {
+      const targetHash =
+        v === 'legal' ? '#/terminos' : v === 'courses' ? '#/cursos' : '';
+      window.location.assign(`/${targetHash}`);
+      return;
+    }
+
     if (v === 'legal') window.location.hash = '/terminos';
     else if (v === 'courses') window.location.hash = '/cursos';
     else if (v === 'admin') window.location.hash = '/admin';

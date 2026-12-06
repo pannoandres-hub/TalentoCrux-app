@@ -1,8 +1,12 @@
 import { StrictMode, Component, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlertCircle } from 'lucide-react';
+import { registerSW } from 'virtual:pwa-register';
+import { OfflineIndicator } from '@/components/OfflineIndicator';
 import App from './App.tsx';
 import './index.css';
+
+registerSW({ immediate: true });
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
@@ -46,6 +50,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <App />
+      <OfflineIndicator />
     </ErrorBoundary>
   </StrictMode>
 );

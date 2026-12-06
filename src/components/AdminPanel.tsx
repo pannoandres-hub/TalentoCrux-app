@@ -28,6 +28,7 @@ import {
 import type { Course, CategoryId } from '@/types';
 import { NEIGHBORHOODS, CATEGORIES } from '@/types';
 import { FileUpload } from '@/components/FileUpload';
+import { PWAInstallButton } from '@/components/PWAInstallButton';
 
 type Tab = 'professionals' | 'contacts' | 'courses' | 'ads' | 'reviews' | 'team';
 
@@ -259,6 +260,7 @@ export function AdminPanel({ onExit }: { onExit: () => void }) {
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-2.5">
+            <PWAInstallButton variant="admin" />
             <button
               onClick={handleLogout}
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold transition-colors"
@@ -733,6 +735,8 @@ function LoginScreen({
               )}
             </>
           )}
+
+          <PWAInstallButton variant="admin-card" />
 
           <div className="flex justify-center pt-1">
             <button

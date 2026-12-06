@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint';
 import firebaseRulesPlugin from '@firebase/eslint-plugin-security-rules';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'supabase/**', 'vite.config.ts.timestamp-*'] },
+  { ignores: ['dist/**', 'dev-dist/**', 'supabase/**', 'vite.config.ts.timestamp-*'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],

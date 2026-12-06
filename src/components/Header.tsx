@@ -1,4 +1,5 @@
 import { GraduationCap, Megaphone, UserPlus } from 'lucide-react';
+import { PWAInstallButton } from '@/components/PWAInstallButton';
 
 interface HeaderProps {
   onRegisterClick: () => void;
@@ -53,6 +54,7 @@ export function Header({ onRegisterClick, onCourseClick, onTeachClick, onAdverti
               <Megaphone className="w-4 h-4" />
               Quiero publicitar
             </button>
+            <PWAInstallButton variant="header" />
             <button
               onClick={onRegisterClick}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-700 to-violet-600 text-white text-sm font-semibold shadow-md shadow-blue-200 hover:shadow-lg hover:shadow-blue-300 hover:scale-[1.02] active:scale-95 transition-all"
@@ -62,8 +64,9 @@ export function Header({ onRegisterClick, onCourseClick, onTeachClick, onAdverti
             </button>
           </nav>
 
-          {/* Mobile: register button only (rest in menu) */}
+          {/* Mobile: install + register button */}
           <div className="flex lg:hidden items-center gap-2">
+            <PWAInstallButton variant="header" />
             <button
               onClick={onRegisterClick}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-700 to-violet-600 text-white text-xs font-semibold shadow-md shadow-blue-200 active:scale-95 transition-all"
